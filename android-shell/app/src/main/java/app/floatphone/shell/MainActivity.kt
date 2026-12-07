@@ -1160,6 +1160,7 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         enableDisplayCutoutCover()
         hideSystemStatusBar()
+        disableNavigationBarContrastScrim()
         // 音量键默认调媒体流：WebView 里的语音条/TTS 都走媒体流播放，
         // 不设的话短音频没在播时按键调的是铃声，用户感觉"音量键无效、声音巨大"
         volumeControlStream = AudioManager.STREAM_MUSIC
@@ -1486,6 +1487,22 @@ private fun deleteCachedSharedVideoInternal(cacheId: String): Boolean {
             hide(WindowInsetsCompat.Type.statusBars())
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
+    }
+
+    /**
+     * 关掉 Android 10+ 给透明导航栏自动加的对比度白底。
+     *
+     * 导航栏设成透明后，系统会额外在手势条那一条垫一层浅色底（保证横条看得清）。
+     * 这层底画在 WebView 内容之上，网页 CSS 盖不住，深色壁纸时就是屏幕最底部的一条白边。
+     * 只把标记关掉即可：壁纸铺到屏幕最底，手势条仍是系统浮层，上划返回不受影响。
+     */
+    private fun disableNavigationBarContrastScrim() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+        // 个别 ROM 不认 theme 里的 navigationBarColor，这里运行时再兜一次底。
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
     }
 
     /**
