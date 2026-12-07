@@ -434,6 +434,22 @@ export function PhoneThemeApp({
                     </div>
                   );
                 })()}
+                {MENU_ITEMS.filter(item => item.section === "bubbles").map((item) => (
+                  <button
+                    key={item.section}
+                    className="menu-item"
+                    type="button"
+                    onClick={() => setSection("bubbles")}
+                  >
+                    <span className="card-icon card-icon-glass">
+                      <GlassIcon name={item.glass} />
+                    </span>
+                    <span className="menu-label appearance-menu-item-label">{item.label}</span>
+                    <span className="menu-right">
+                      <IconChevronRight />
+                    </span>
+                  </button>
+                ))}
                 {MENU_ITEMS.filter(item => ["text"].includes(item.section)).map((item) => (
                   <button
                     key={item.section}
