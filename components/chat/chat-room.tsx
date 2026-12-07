@@ -949,6 +949,10 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                     onClose={() => setSuggestClosed(true)}
                 />
             )}
+            <div className="chat-input-row">
+                <button onClick={onTogglePlusMenu} disabled={inputLocked} className="ui-bare-btn text-[var(--c-text)] chat-plus-round" style={inputLocked ? { opacity: 0.35 } : undefined} aria-label="更多工具" title="更多工具">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="6" x2="12" y2="18" /><line x1="6" y1="12" x2="18" y2="12" /></svg>
+                </button>
             <textarea
                 ref={textareaRef}
                 rows={1}
@@ -988,9 +992,6 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             />
 
             <div className="chat-input-actions">
-                <button onClick={onTogglePlusMenu} disabled={inputLocked} className="ui-bare-btn text-[var(--c-text)]" style={inputLocked ? { opacity: 0.35 } : undefined} aria-label="更多工具" title="更多工具">
-                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><line x1="12" y1="8" x2="12" y2="16" /><line x1="8" y1="12" x2="16" y2="12" /></svg>
-                </button>
                 <button
                     onClick={handleSubmit}
                     onPointerDown={(e) => e.preventDefault()}
@@ -1036,6 +1037,7 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
                         </svg>
                     </button>
                 )}
+            </div>
             </div>
 
             {showPlusMenu && (
