@@ -1,20 +1,11 @@
 import type { Character, CanvasBgItem } from "./character-types";
+import type { WorldBookEntry } from "./settings-types";
 import { normalizeTimeZone } from "./character-time";
 import { kvGet, kvSet, registerKvMigration } from "./kv-db";
-
-/** Thrown when a character card contains fields unsupported by the current schema */
-export const CHAR_BLOCKED_FIELDS = "CHAR_BLOCKED_FIELDS";
 
 const STORAGE_KEY = "ai_phone_characters_v1";
 const BG_ITEMS_STORAGE_KEY = "ai_phone_bg_items_v1";
 export const CHARACTERS_UPDATED_EVENT = "characters-updated";
-const UNSUPPORTED_CHARACTER_IMPORT_FIELDS = [
-  "greeting",
-  "first_mes",
-  "alternate_greetings",
-  "mes_example",
-  "scenario",
-] as const;
 registerKvMigration(STORAGE_KEY);
 registerKvMigration(BG_ITEMS_STORAGE_KEY);
 
@@ -41,13 +32,25 @@ export function loadCharacters(): Character[] {
 
     let needsSave = false;
     const chars = parsed.filter(isValidCharacter).map((raw: Character) => {
-      const char = { ...raw } as Character & { greeting?: unknown; alternate_greetings?: unknown };
-      if ("greeting" in char) {
-        delete char.greeting;
+      const char = { ...raw } as Character & { alternate_greetings?: unknown };
+      // 老数据里酒馆字段是下划线写法，读的时候并到 camelCase 上，别丢开场白。
+      if ("alternate_greetings" in char) {
+        if (!char.alternateGreetings && Array.isArray(char.alternate_greetings)) {
+          char.alternateGreetings = char.alternate_greetings.filter(
+            (item): item is string => typeof item === "string" && Boolean(item.trim()),
+          );
+        }
+        delete char.alternate_greetings;
         needsSave = true;
       }
-      if ("alternate_greetings" in char) {
-        delete char.alternate_greetings;
+      if (typeof char.greeting !== "string" || !char.greeting.trim()) {
+        if ("greeting" in char) {
+          delete char.greeting;
+          needsSave = true;
+        }
+      }
+      if (char.alternateGreetings && !char.alternateGreetings.length) {
+        delete char.alternateGreetings;
         needsSave = true;
       }
       if (!char.wechatID) {
@@ -146,6 +149,8 @@ export function exportCharacterAsJson(char: Character): void {
     name: char.name,
     description: char.persona,
     personality: char.personality || "",
+    greeting: char.greeting || "",
+    alternateGreetings: char.alternateGreetings || [],
     avatar: char.avatar ?? "none",
     tags: char.tags || [],
     wechatID: char.wechatID || "",
@@ -167,61 +172,229 @@ export type CharacterImportData = Omit<
   "id" | "createdAt" | "updatedAt"
 >;
 
+function textValue(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function firstText(...values: unknown[]): string {
+  for (const value of values) {
+    const text = textValue(value).trim();
+    if (text) return text;
+  }
+  return "";
+}
+
+function textList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+    : [];
+}
+
+/** 酒馆卡（SillyTavern V1/V2/V3）的 data 段；不是酒馆卡返回 null */
+function tavernSourceOf(obj: Record<string, unknown>): Record<string, unknown> | null {
+  const spec = typeof obj.spec === "string" ? obj.spec : "";
+  const data = obj.data;
+  const dataLooksLikeCard =
+    Boolean(data) &&
+    typeof data === "object" &&
+    !Array.isArray(data) &&
+    ("first_mes" in (data as Record<string, unknown>) || "char_name" in (data as Record<string, unknown>));
+  const src = (/^chara_card/i.test(spec) || dataLooksLikeCard) && data && typeof data === "object" && !Array.isArray(data)
+    ? data as Record<string, unknown>
+    : obj;
+  if (!firstText(src.name, src.char_name)) return null;
+  const tavernFields = [
+    "first_mes", "alternate_greetings", "mes_example",
+    "char_name", "char_persona", "char_personality", "char_greeting",
+    "world_scenario", "example_dialogue",
+  ];
+  return tavernFields.some((field) => field in src) ? src : null;
+}
+
+/** 有些卡把 first_mes 写成版权/声明，真正的开场白放在 alternate_greetings 里 */
+function looksLikeOpeningNotice(text: string): boolean {
+  const value = text.trim();
+  if (!value || value.length > 120) return false;
+  return /禁止商用|禁止二传|禁止转载|禁止盗卖|禁止二改|二传|二改|版权|copyright|禁转/i.test(value);
+}
+
+/** 酒馆卡 → 手机角色：scenario / mes_example 并进 persona，开场白单独留 */
+function characterFromTavernSource(src: Record<string, unknown>): CharacterImportData {
+  const description = firstText(src.description, src.char_persona);
+  const scenario = firstText(src.scenario, src.world_scenario);
+  const mesExample = firstText(src.mes_example, src.example_dialogue);
+  const persona = [
+    description,
+    scenario ? `## 场景\n${scenario}` : "",
+    mesExample ? `## 示例对话\n${mesExample}` : "",
+  ].filter(Boolean).join("\n\n");
+  const alternateGreetings = textList(src.alternate_greetings);
+  let greeting = firstText(src.first_mes, src.greeting, src.char_greeting);
+  if (greeting && looksLikeOpeningNotice(greeting) && alternateGreetings.length > 0) {
+    // 主开场白只是声明：默认改用第一条真开场白，声明保留在列表最后，避免丢内容。
+    const notice = greeting;
+    greeting = alternateGreetings.shift() || "";
+    alternateGreetings.push(notice);
+  } else if (!greeting && alternateGreetings.length > 0) {
+    // 没有 first_mes 时用第一条备用开场白，保证加好友后 TA 有话说。
+    greeting = alternateGreetings.shift() || "";
+  }
+
+  return {
+    name: firstText(src.name, src.char_name) || "未命名角色",
+    persona,
+    avatar: validAvatar(src.avatar),
+    personality: firstText(src.personality, src.char_personality) || undefined,
+    greeting: greeting || undefined,
+    alternateGreetings,
+    tags: textList(src.tags),
+    wechatID: firstText(src.wechatID) || undefined,
+    timeZone: normalizeTimeZone(src.timeZone ?? src.timezone ?? src.time_zone),
+  };
+}
+
+// Helper: validate avatar — only accept data-URLs and http(s) URLs
+function validAvatar(v: unknown): string | null {
+  if (typeof v !== "string" || !v.trim()) return null;
+  const s = v.trim();
+  if (s === "none") return null;
+  if (s.startsWith("data:") || s.startsWith("http://") || s.startsWith("https://")) return s;
+  return null;
+}
+
+// ── 酒馆世界书（character_book）──────────────────────
+
+export type TavernWorldBookData = {
+  name: string;
+  entries: WorldBookEntry[];
+};
+
+function tavernWorldBookEntry(raw: unknown, index: number): WorldBookEntry | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const e = raw as Record<string, unknown>;
+  const ext = e.extensions && typeof e.extensions === "object" && !Array.isArray(e.extensions)
+    ? e.extensions as Record<string, unknown>
+    : {};
+  const keyList = Array.isArray(e.keys) ? e.keys : Array.isArray(e.key) ? e.key : [];
+  const key = keyList.length > 0
+    ? keyList.map((item) => String(item)).filter(Boolean).join(",")
+    : String(e.key ?? e.keys ?? e.keyword ?? "");
+  // 酒馆的 extensions.position 是更精确的位置（4 = 按 depth 插入聊天历史）；
+  // 旧字段 position 常常只是 before_char/after_char，不能覆盖它。
+  const rawPosition = ext.position !== undefined ? ext.position : e.position;
+  let position: WorldBookEntry["position"] = "before_char";
+  if (typeof rawPosition === "string") {
+    position = /^\d+$/.test(rawPosition)
+      ? Number(rawPosition)
+      : rawPosition as WorldBookEntry["position"];
+  } else if (typeof rawPosition === "number") {
+    position = rawPosition;
+  }
+  // 关键：enabled:false 也要保留，只是标记为禁用；不能因为关着就丢掉。
+  const enabled = e.enabled !== false && e.disable !== true && e.disabled !== true;
+  return {
+    uid: e.uid != null
+      ? String(e.uid)
+      : e.id != null
+        ? String(e.id)
+        : `tavern-wb-${index}-${Math.random().toString(36).slice(2, 8)}`,
+    key,
+    content: String(e.content ?? ""),
+    comment: String(e.comment ?? e.name ?? ""),
+    use_regex: Boolean(e.use_regex ?? ext.use_regex ?? false),
+    disable: !enabled,
+    constant: Boolean(e.constant ?? false),
+    position,
+    depth: Number(e.depth ?? ext.depth) || 0,
+    probability: Number(e.probability ?? ext.probability) || 100,
+    useProbability: Boolean(e.useProbability ?? ext.useProbability ?? false),
+    role: Number(e.role ?? ext.role) || 0,
+    insertion_order: Number(e.insertion_order ?? e.order ?? ext.order ?? 50),
+  };
+}
+
+function tavernWorldBookOf(src: Record<string, unknown>): TavernWorldBookData | null {
+  const rawBook = src.character_book;
+  if (!rawBook || typeof rawBook !== "object" || Array.isArray(rawBook)) return null;
+  const book = rawBook as Record<string, unknown>;
+  const rawEntries = book.entries;
+  const list = Array.isArray(rawEntries)
+    ? rawEntries
+    : rawEntries && typeof rawEntries === "object"
+      ? Object.values(rawEntries as Record<string, unknown>)
+      : [];
+  const entries = list
+    .map((raw, index) => tavernWorldBookEntry(raw, index))
+    .filter((entry): entry is WorldBookEntry => Boolean(entry));
+  if (entries.length === 0) return null;
+  return {
+    name: firstText(book.name),
+    entries,
+  };
+}
+
+export function parseTavernWorldBookFromJson(text: string): TavernWorldBookData | null {
+  try {
+    const obj = JSON.parse(text) as Record<string, unknown>;
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    const src = tavernSourceOf(obj);
+    return src ? tavernWorldBookOf(src) : null;
+  } catch {
+    return null;
+  }
+}
+
+function characterFromJsonObject(obj: Record<string, unknown>): CharacterImportData | null {
+  // 酒馆卡（含开场白）优先按酒馆格式读；自有格式与旧版裸 JSON 走原逻辑。
+  const tavernSource = tavernSourceOf(obj);
+  if (tavernSource) return characterFromTavernSource(tavernSource);
+
+  const src = (obj.schema === "ai_phone_character" && typeof obj.data === "object" && obj.data !== null)
+    ? obj.data as Record<string, unknown>
+    : obj;
+
+  const polaroidStyle = typeof src.polaroidStyle === "number" && Number.isFinite(src.polaroidStyle)
+    ? Math.max(0, Math.min(4, Math.round(src.polaroidStyle)))
+    : undefined;
+  const polaroidSize = src.polaroidSize === "small" || src.polaroidSize === "medium" || src.polaroidSize === "large"
+    ? src.polaroidSize
+    : "random" as const;
+  const polaroidImageX = typeof src.polaroidImageX === "number" && Number.isFinite(src.polaroidImageX)
+    ? Math.max(0, Math.min(100, src.polaroidImageX))
+    : undefined;
+  const polaroidImageY = typeof src.polaroidImageY === "number" && Number.isFinite(src.polaroidImageY)
+    ? Math.max(0, Math.min(100, src.polaroidImageY))
+    : undefined;
+  const polaroidImageZoom = typeof src.polaroidImageZoom === "number" && Number.isFinite(src.polaroidImageZoom)
+    ? Math.max(1, Math.min(3, src.polaroidImageZoom))
+    : undefined;
+
+  return {
+    name: String(src.name ?? ""),
+    persona: String(src.description ?? src.persona ?? ""),
+    avatar: validAvatar(src.avatar),
+    personality: typeof src.personality === "string" && src.personality.trim() ? src.personality : undefined,
+    greeting: firstText(src.greeting, src.first_mes) || undefined,
+    alternateGreetings: textList(src.alternateGreetings ?? src.alternate_greetings),
+    tags: Array.isArray(src.tags) ? src.tags.map(String) : [],
+    wechatID: typeof src.wechatID === "string" && src.wechatID.trim() ? src.wechatID : undefined,
+    timeZone: normalizeTimeZone(src.timeZone ?? src.timezone ?? src.time_zone),
+    polaroidStyle,
+    polaroidSize,
+    polaroidImageX,
+    polaroidImageY,
+    polaroidImageZoom,
+  };
+}
+
 export function parseCharacterFromJson(
   text: string
 ): CharacterImportData | null {
   try {
     const obj = JSON.parse(text) as Record<string, unknown>;
-
-    // Helper: validate avatar — only accept data-URLs and http(s) URLs
-    function validAvatar(v: unknown): string | null {
-      if (typeof v !== "string" || !v.trim()) return null;
-      const s = v.trim();
-      if (s === "none") return null;
-      if (s.startsWith("data:") || s.startsWith("http://") || s.startsWith("https://")) return s;
-      return null;
-    }
-
-    const src = (obj.schema === "ai_phone_character" && typeof obj.data === "object" && obj.data !== null)
-      ? obj.data as Record<string, unknown>
-      : obj;
-
-    if (UNSUPPORTED_CHARACTER_IMPORT_FIELDS.some((field) => field in src || field in obj)) {
-      throw new Error(CHAR_BLOCKED_FIELDS);
-    }
-
-    const polaroidStyle = typeof src.polaroidStyle === "number" && Number.isFinite(src.polaroidStyle)
-      ? Math.max(0, Math.min(4, Math.round(src.polaroidStyle)))
-      : undefined;
-    const polaroidSize = src.polaroidSize === "small" || src.polaroidSize === "medium" || src.polaroidSize === "large"
-      ? src.polaroidSize
-      : "random" as const;
-    const polaroidImageX = typeof src.polaroidImageX === "number" && Number.isFinite(src.polaroidImageX)
-      ? Math.max(0, Math.min(100, src.polaroidImageX))
-      : undefined;
-    const polaroidImageY = typeof src.polaroidImageY === "number" && Number.isFinite(src.polaroidImageY)
-      ? Math.max(0, Math.min(100, src.polaroidImageY))
-      : undefined;
-    const polaroidImageZoom = typeof src.polaroidImageZoom === "number" && Number.isFinite(src.polaroidImageZoom)
-      ? Math.max(1, Math.min(3, src.polaroidImageZoom))
-      : undefined;
-
-    return {
-      name: String(src.name ?? ""),
-      persona: String(src.description ?? src.persona ?? ""),
-      avatar: validAvatar(src.avatar),
-      personality: typeof src.personality === "string" && src.personality.trim() ? src.personality : undefined,
-      tags: Array.isArray(src.tags) ? src.tags.map(String) : [],
-      wechatID: typeof src.wechatID === "string" && src.wechatID.trim() ? src.wechatID : undefined,
-      timeZone: normalizeTimeZone(src.timeZone ?? src.timezone ?? src.time_zone),
-      polaroidStyle,
-      polaroidSize,
-      polaroidImageX,
-      polaroidImageY,
-      polaroidImageZoom,
-    };
-  } catch (e) {
-    if (e instanceof Error && e.message === CHAR_BLOCKED_FIELDS) throw e;
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    return characterFromJsonObject(obj);
+  } catch {
     return null;
   }
 }
@@ -257,9 +430,10 @@ function readPngTextChunk(u8: Uint8Array, keyword: string): string | null {
       }
       if (sep >= 0) {
         const kw = new TextDecoder().decode(data.subarray(0, sep));
-        if (kw === keyword) {
-          // tEXt 文本是 latin1 编码
-          return new TextDecoder("latin1").decode(data.subarray(sep + 1));
+        if (kw.toLowerCase() === keyword.toLowerCase()) {
+          // 多数酒馆卡存的是 base64（纯 ASCII）；也有直接存 UTF-8 JSON 的，统一按 UTF-8 读，
+          // 避免大卡/非 ASCII 内容被 latin1 读成乱码。
+          return new TextDecoder().decode(data.subarray(sep + 1));
         }
       }
     } else if (type === "iTXt") {
@@ -267,7 +441,7 @@ function readPngTextChunk(u8: Uint8Array, keyword: string): string | null {
       let pos = 0;
       while (pos < data.length && data[pos] !== 0) pos++;
       const kw = new TextDecoder().decode(data.subarray(0, pos));
-      if (kw === keyword) {
+      if (kw.toLowerCase() === keyword.toLowerCase()) {
         pos++; // skip null
         const compressionFlag = data[pos++];
         pos++; // compression method
@@ -287,20 +461,46 @@ function readPngTextChunk(u8: Uint8Array, keyword: string): string | null {
   return null;
 }
 
+function decodePngPayload(payload: string): string {
+  try {
+    // 酒馆卡标准存法：base64(UTF-8 JSON)
+    return decodeURIComponent(escape(atob(payload.trim().replace(/\s+/g, ""))));
+  } catch {
+    // 少数卡直接存 JSON 文本
+    return payload;
+  }
+}
+
+function readPngPayloadObject(buffer: ArrayBuffer): Record<string, unknown> | null {
+  const u8 = new Uint8Array(buffer);
+  // 自有格式优先；其次酒馆卡（ccv3 比 chara 新，先试）。
+  const payload = readPngTextChunk(u8, "ai_phone_character")
+    ?? readPngTextChunk(u8, "ccv3")
+    ?? readPngTextChunk(u8, "chara");
+  if (!payload) return null;
+
+  try {
+    const obj = JSON.parse(decodePngPayload(payload));
+    return obj && typeof obj === "object" && !Array.isArray(obj)
+      ? obj as Record<string, unknown>
+      : null;
+  } catch {
+    return null;
+  }
+}
+
 export function parseCharacterFromPng(
   buffer: ArrayBuffer
 ): CharacterImportData | null {
-  const u8 = new Uint8Array(buffer);
-  const charaBase64 = readPngTextChunk(u8, "ai_phone_character");
-  if (!charaBase64) return null;
+  const obj = readPngPayloadObject(buffer);
+  return obj ? characterFromJsonObject(obj) : null;
+}
 
-  try {
-    const jsonStr = decodeURIComponent(escape(atob(charaBase64)));
-    return parseCharacterFromJson(jsonStr);
-  } catch (e) {
-    if (e instanceof Error && e.message === CHAR_BLOCKED_FIELDS) throw e;
-    return null;
-  }
+export function parseTavernWorldBookFromPng(buffer: ArrayBuffer): TavernWorldBookData | null {
+  const obj = readPngPayloadObject(buffer);
+  if (!obj) return null;
+  const src = tavernSourceOf(obj);
+  return src ? tavernWorldBookOf(src) : null;
 }
 
 // ── CRC32 ────────────────────────────────────────────
@@ -432,6 +632,8 @@ export async function exportCharacterAsPng(char: Character): Promise<void> {
     name: char.name,
     description: char.persona,
     personality: char.personality || "",
+    greeting: char.greeting || "",
+    alternateGreetings: char.alternateGreetings || [],
     avatar: "none",
     tags: char.tags || [],
     wechatID: char.wechatID || "",

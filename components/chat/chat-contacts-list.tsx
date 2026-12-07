@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useCallback, useRef, useMemo, useDeferredValue, useSyncExternalStore } from "react";
-import { loadChatContacts, ChatContact, createOrGetSession, ChatSession, addChatContact, pushChatMessage, loadChatMessages } from "@/lib/chat-storage";
+import { loadChatContacts, ChatContact, createOrGetSession, ChatSession, addChatContact, pushChatMessage, loadChatMessages, loadChatSessions, saveChatSessions } from "@/lib/chat-storage";
 import { resolveUserIdentity } from "@/lib/settings-storage";
 import { PENDING_REPLY_PREFIX } from "@/lib/friend-request-engine";
 import { loadCharacters } from "@/lib/character-storage";
@@ -553,6 +553,21 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
                                             kvSet(PENDING_REPLY_PREFIX + newSession.id, "1");
                                         } else {
                                             pushChatMessage({ sessionId: newSession.id, role: "system", content: `${userName}已添加了${addResult.name || "用户"}，现在可以开始聊天了。`, status: "sent" });
+                                            // 酒馆卡自带开场白：作为角色说的第一句话；用户没打招呼时不再让 AI 另起一句
+                                            const cardGreeting = (addResult.greeting || "").trim();
+                                            if (cardGreeting) {
+                                                pushChatMessage({ sessionId: newSession.id, role: "assistant", content: cardGreeting, status: "sent" });
+                                                if (!greetingText.trim()) {
+                                                    const sessions = loadChatSessions();
+                                                    const idx = sessions.findIndex(s => s.id === newSession.id);
+                                                    if (idx !== -1) {
+                                                        sessions[idx].autoReplied = true;
+                                                        saveChatSessions(sessions);
+                                                    }
+                                                } else {
+                                                    kvSet(PENDING_REPLY_PREFIX + newSession.id, "1");
+                                                }
+                                            }
                                         }
                                         if (greetingText.trim()) {
                                             pushChatMessage({ sessionId: newSession.id, role: "user", content: greetingText.trim(), status: "sent" });

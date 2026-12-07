@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useSyncExternalStore } from "react";
 import { ChevronLeft, SlidersHorizontal } from "lucide-react";
-import { CHAT_MESSAGE_PUSHED_EVENT, loadChatSessions, loadChatContacts, ChatSession, createOrGetSession, createGroupSession, pushChatMessage, addChatContact, loadChatMessages, getLastVisibleSessionMessage, getChatMessagePreview } from "@/lib/chat-storage";
+import { CHAT_MESSAGE_PUSHED_EVENT, loadChatSessions, saveChatSessions, loadChatContacts, ChatSession, createOrGetSession, createGroupSession, pushChatMessage, addChatContact, loadChatMessages, getLastVisibleSessionMessage, getChatMessagePreview } from "@/lib/chat-storage";
 import { loadCharacters } from "@/lib/character-storage";
 import { Character } from "@/lib/character-types";
 import { resolveUserIdentity, USER_IDENTITIES_UPDATED_EVENT } from "@/lib/settings-storage";
@@ -535,6 +535,26 @@ export function ChatMessageList({ onCloseApp, onOpenHistorySearch, activeSession
                                                 content: `${userName}已添加了${searchResult.name || "用户"}，现在可以开始聊天了。`,
                                                 status: "sent"
                                             });
+                                            // 酒馆卡自带开场白：作为角色说的第一句话；用户没打招呼时不再让 AI 另起一句
+                                            const cardGreeting = (searchResult.greeting || "").trim();
+                                            if (cardGreeting) {
+                                                pushChatMessage({
+                                                    sessionId: newSession.id,
+                                                    role: "assistant",
+                                                    content: cardGreeting,
+                                                    status: "sent"
+                                                });
+                                                if (greetingText.trim()) {
+                                                    kvSet(PENDING_REPLY_PREFIX + newSession.id, "1");
+                                                } else {
+                                                    const sessions = loadChatSessions();
+                                                    const idx = sessions.findIndex(s => s.id === newSession.id);
+                                                    if (idx !== -1) {
+                                                        sessions[idx].autoReplied = true;
+                                                        saveChatSessions(sessions);
+                                                    }
+                                                }
+                                            }
                                         }
 
                                         // 4. Insert user greeting message if any

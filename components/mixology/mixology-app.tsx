@@ -618,7 +618,7 @@ export function MixologyApp({ onClose }: { onClose: () => void }) {
                             <Pencil size={12} />
                         </button>
                         <button type="button" className="mix-icon-btn" onClick={() => setConnectorsOpen(true)} aria-label="连接器" title="连接器：给机括用的外部接口"><Plug size={17} /></button>
-                        <button type="button" className="mix-icon-btn" onClick={() => importFileRef.current?.click()} aria-label="导入材料" title="从文件导入"><Upload size={17} /></button>
+                        <button type="button" className="mix-icon-btn" onClick={() => importFileRef.current?.click()} aria-label="导入材料或酒馆角色卡" title="从文件导入（支持酒馆角色卡 PNG/JSON）"><Upload size={17} /></button>
                     </>
                 ) : null}
                 {tab === "menu" || tab === "hall" ? (

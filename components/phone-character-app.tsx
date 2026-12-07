@@ -9,13 +9,22 @@ import {
   loadCharacters,
   parseCharacterFromJson,
   parseCharacterFromPng,
+  parseTavernWorldBookFromJson,
+  parseTavernWorldBookFromPng,
   saveCharacters,
   loadBackgroundItems,
   saveBackgroundItems,
   type CharacterImportData,
-
-  CHAR_BLOCKED_FIELDS,
+  type TavernWorldBookData,
 } from "@/lib/character-storage";
+import {
+  createWorldBook,
+  loadBindingConfig,
+  loadWorldBooks,
+  resolveBinding,
+  saveBindingConfig,
+  saveWorldBooks,
+} from "@/lib/settings-storage";
 import { generateBriefPersonaText, isBriefPersonaStale } from "@/lib/brief-persona";
 import { generateSupportingCharacters, materializeSupportingCharacter, type GeneratedSupportingCharacter } from "@/lib/npc-generator";
 import {
@@ -74,6 +83,34 @@ const CHARACTER_AVATAR_COMPRESSION_FALLBACKS = [
   { maxSize: 400, quality: 0.6 },
   { maxSize: 320, quality: 0.56 },
 ] as const;
+
+// 导入的酒馆卡先暂存世界书，等角色真正放置到画布后再创建并绑定，避免取消放置留下孤儿世界书。
+const pendingTavernWorldBooks = new Map<string, TavernWorldBookData>();
+
+function bindTavernWorldBook(wbData: TavernWorldBookData, characterId: string, characterName: string): void {
+  try {
+    const book = createWorldBook(wbData.name.trim() || `${characterName} · 世界书`);
+    book.entries = wbData.entries;
+    saveWorldBooks([...loadWorldBooks(), book]);
+
+    const config = loadBindingConfig();
+    let binding = config.characterBindings.find((b) => b.characterId === characterId);
+    if (!binding) {
+      binding = { characterId, defaults: {}, appOverrides: {} };
+      config.characterBindings.push(binding);
+    }
+    // 绑到「聊天」这一层：保留角色原有的聊天世界书，再追加这本。
+    const currentIds = resolveBinding(config, characterId, "chat").worldBookIds ?? [];
+    const nextIds = Array.from(new Set([...currentIds, book.id]));
+    binding.appOverrides = {
+      ...binding.appOverrides,
+      chat: { ...(binding.appOverrides.chat ?? {}), worldBookIds: nextIds },
+    };
+    saveBindingConfig(config);
+  } catch (error) {
+    console.error("导入酒馆世界书失败", error);
+  }
+}
 
 const POLAROID_RATIOS = [
   { label: "1:1", className: "ratio-square" },
@@ -201,6 +238,9 @@ export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps)
   const [pendingPlacementChar, setPendingPlacementChar] = useState<Character | null>(null);
   const [pendingPolaroidStyle, setPendingPolaroidStyle] = useState<number>(0);
 
+  // 关闭角色 app 时清掉还没放置的临时世界书，避免模块级 Map 残留。
+  useEffect(() => () => { pendingTavernWorldBooks.clear(); }, []);
+
   // ── 世界卷宗：分组数据 + 当前打开的卷宗（持久记忆） ──
   const [worldGroups, setWorldGroups] = useState<CharacterWorldGroup[]>(() => loadCharacterWorldGroups());
   const [currentWorldId, setCurrentWorldId] = useState<string>(() => {
@@ -277,9 +317,17 @@ export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps)
             onSelect={handleSelectChar}
             onCreate={(style: number) => { setPendingPolaroidStyle(style); setView({ type: "detail", id: null, isEditing: true }); }}
             pendingPlacementChar={pendingPlacementChar}
-            onStartCharPlacement={(char: Character) => setPendingPlacementChar(char)}
+            onStartCharPlacement={(char: Character) => {
+              if (pendingPlacementChar) pendingTavernWorldBooks.delete(pendingPlacementChar.id);
+              setPendingPlacementChar(char);
+            }}
             onPlacementDone={(placed: Character) => {
               setPendingPlacementChar(null);
+              const worldBook = pendingTavernWorldBooks.get(placed.id);
+              if (worldBook) {
+                pendingTavernWorldBooks.delete(placed.id);
+                bindTavernWorldBook(worldBook, placed.id, placed.name);
+              }
               // 新建/导入的角色放进当前打开的卷宗（normalize 默认丢进默认世界）
               if (safeWorldId !== DEFAULT_CHARACTER_WORLD_ID) {
                 moveCharacterToWorld(placed.id, safeWorldId);
@@ -287,7 +335,10 @@ export function PhoneCharacterApp({ onClose, onNotice }: PhoneCharacterAppProps)
                 setWorldGroups(loadCharacterWorldGroups());
               }
             }}
-            onClearPendingPlacement={() => setPendingPlacementChar(null)}
+            onClearPendingPlacement={() => {
+              if (pendingPlacementChar) pendingTavernWorldBooks.delete(pendingPlacementChar.id);
+              setPendingPlacementChar(null);
+            }}
             onNotice={onNotice}
           />
         )}
@@ -726,7 +777,6 @@ function CharListView({
   const pendingActionRef = useRef<'import' | 'create'>('import');
   const [pendingBgType, setPendingBgType] = useState<CanvasBgItem['type'] | null>(null);
   const [ghostPos, setGhostPos] = useState<{ x: number; y: number }>({ x: -9999, y: -9999 });
-  const [importError, setImportError] = useState<string | null>(null);
   const placementActive = !!(pendingPlacementChar || pendingBgType);
 
   useEffect(() => {
@@ -925,19 +975,30 @@ function CharListView({
 
   async function handleImportFile(file: File) {
     const styleIdx = pendingStyleRef.current;
+    const MAX_IMPORT_BYTES = 100 * 1024 * 1024;
+    if (file.size > MAX_IMPORT_BYTES) {
+      return onNotice(`文件太大（${(file.size / 1024 / 1024).toFixed(1)} MB），请先压缩图片或导出 JSON 再导入`);
+    }
     try {
       if (file.type === "application/json" || file.name.endsWith(".json")) {
         const text = await file.text();
         const data = parseCharacterFromJson(text);
-        if (!data) return onNotice("解析失败，请检查文件格式");
+        if (!data) return onNotice("解析失败：这不是有效的角色卡 JSON");
+        const wbData = parseTavernWorldBookFromJson(text);
         const c = createCharacter(data);
         c.polaroidStyle = styleIdx;
+        if (wbData) pendingTavernWorldBooks.set(c.id, wbData);
         onStartCharPlacement(c);
-        onNotice("点击画布放置角色");
+        if (wbData) {
+          onNotice("已读入酒馆卡（含开场白和世界书），放置角色后自动绑定世界书");
+        } else {
+          onNotice(data.greeting ? "已读入酒馆卡（含开场白），点击画布放置角色" : "点击画布放置角色");
+        }
       } else if (file.type === "image/png" || file.name.endsWith(".png")) {
         const buffer = await file.arrayBuffer();
         const data = parseCharacterFromPng(buffer);
-        if (!data) return onNotice("未在 PNG 中找到角色数据");
+        if (!data) return onNotice("未在 PNG 中找到角色数据，请确认是酒馆卡原图");
+        const wbData = parseTavernWorldBookFromPng(buffer);
         let avatar = "";
         try {
           avatar = await fileToDataUrl(file);
@@ -949,17 +1010,19 @@ function CharListView({
         }
         const c = createCharacter({ ...data, avatar });
         c.polaroidStyle = styleIdx;
+        if (wbData) pendingTavernWorldBooks.set(c.id, wbData);
         onStartCharPlacement(c);
-        onNotice("点击画布放置角色");
+        if (wbData) {
+          onNotice("已读入酒馆卡（含开场白和世界书），放置角色后自动绑定世界书");
+        } else {
+          onNotice(data.greeting ? "已读入酒馆卡（含开场白），点击画布放置角色" : "点击画布放置角色");
+        }
       } else {
         onNotice("请选择 .json 或 .png 文件");
       }
-    } catch (e) {
-      if (e instanceof Error && e.message === CHAR_BLOCKED_FIELDS) {
-        setImportError("不支持包含开场白、场景或示例对话的角色卡");
-      } else {
-        onNotice("解析失败，请检查文件格式");
-      }
+    } catch (error) {
+      console.error("角色卡导入失败", error);
+      onNotice("解析失败：卡片可能太大或格式不完整，请把原始 PNG/JSON 发我测试");
     }
   }
 
@@ -1417,19 +1480,6 @@ function CharListView({
         </div>
       )}
 
-      {importError && (
-        <ConfirmDialog
-          title="导入失败"
-          message={importError}
-          icon={AlertCircle}
-          variant="danger"
-          confirmLabel="知道了"
-          cancelLabel=""
-          onConfirm={() => setImportError(null)}
-          onCancel={() => setImportError(null)}
-        />
-      )}
-
       {/* NPC generator sheet — 目标角色限当前世界，生成的配角落在当前画布 */}
       {showNpcGen && (
         <NpcGeneratorSheet
@@ -1883,6 +1933,8 @@ function CharArchiveView({
   const [name, setName] = useState(char.name || "");
   const [persona, setPersona] = useState(char.persona || "");
   const [personality, setPersonality] = useState(char.personality || "");
+  const [greeting, setGreeting] = useState(char.greeting || "");
+  const [alternateGreetings, setAlternateGreetings] = useState<string[]>(char.alternateGreetings || []);
   const [briefPersona, setBriefPersona] = useState(char.briefPersona || "");
   const [briefBusy, setBriefBusy] = useState(false);
   const [briefError, setBriefError] = useState("");
@@ -1907,6 +1959,28 @@ function CharArchiveView({
   const [urlInput, setUrlInput] = useState("");
   const [avatarBusy, setAvatarBusy] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // 开场白列表：当前选中的 greeting + 备用开场白。去重后给用户看/切换。
+  const openingOptions = Array.from(new Set(
+    [greeting, ...alternateGreetings].map((text) => text.trim()).filter(Boolean)
+  ));
+  const openingEnabled = Boolean(greeting.trim());
+
+  function selectOpening(text: string) {
+    const all = Array.from(new Set(
+      [greeting, ...alternateGreetings].map((item) => item.trim()).filter(Boolean)
+    ));
+    setGreeting(text);
+    setAlternateGreetings(all.filter((item) => item !== text));
+  }
+
+  function disableOpening() {
+    const all = Array.from(new Set(
+      [greeting, ...alternateGreetings].map((item) => item.trim()).filter(Boolean)
+    ));
+    setGreeting("");
+    setAlternateGreetings(all);
+  }
 
   // Ctrl+滚轮缩放：React 把 wheel 注册成被动监听，onWheel 里 preventDefault 不生效，
   // 页面会跟着一起缩放。这里挂原生非被动监听。
@@ -1977,6 +2051,12 @@ function CharArchiveView({
     if (name !== (char.name || "")) return true;
     if (persona !== (char.persona || "")) return true;
     if (personality !== (char.personality || "")) return true;
+    if (greeting !== (char.greeting || "")) return true;
+    const originalAlternates = char.alternateGreetings || [];
+    if (
+      alternateGreetings.length !== originalAlternates.length ||
+      alternateGreetings.some((text, index) => text !== originalAlternates[index])
+    ) return true;
     if (briefPersona !== (char.briefPersona || "")) return true;
     if (timeZone !== (char.timeZone || "")) return true;
     if (avatar !== (char.avatar || null)) return true;
@@ -2003,6 +2083,8 @@ function CharArchiveView({
       setName(char.name || "");
       setPersona(char.persona || "");
       setPersonality(char.personality || "");
+      setGreeting(char.greeting || "");
+      setAlternateGreetings(char.alternateGreetings || []);
       setBriefPersona(char.briefPersona || "");
       setBriefError("");
       setTimeZone(char.timeZone || "");
@@ -2067,6 +2149,8 @@ function CharArchiveView({
         name: name.trim() || char.name || "UNNAMED",
         persona,
         personality: personality.trim() || undefined,
+        greeting: greeting.trim() || undefined,
+        alternateGreetings,
         briefPersona: trimmedBrief || undefined,
         // 简介变动才刷新时间戳；未动则保留原值（供「设定已更新」过期提示判断）
         briefPersonaUpdatedAt: trimmedBrief
@@ -2505,6 +2589,77 @@ function CharArchiveView({
                 />
               ) : (
                 <p className="char-archive-p whitespace-pre-wrap break-words">{personality}</p>
+              )}
+            </div>
+          )}
+
+          {/* 开场白 — 酒馆卡导入时保留；加好友后作为角色说的第一句话 */}
+          {(isEditing || greeting.trim() || alternateGreetings.length > 0) && (
+            <div className="char-log-entry mb-4 border-t border-dashed border-[#999] pt-3">
+              <div className="char-log-entry-header">
+                <span>OPENING / 开场白</span>
+              </div>
+              <p className="ts-10 opacity-60 mt-1">加好友后，TA 会先说选中的开场白；也可以关掉。</p>
+              {isEditing ? (
+                <>
+                  <label className="flex items-center gap-2 mt-2 ts-10 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={openingEnabled}
+                      onChange={(event) => {
+                        if (event.target.checked) {
+                          if (openingOptions.length > 0) selectOpening(openingOptions[0]);
+                        } else {
+                          disableOpening();
+                        }
+                      }}
+                    />
+                    <span>使用开场白</span>
+                    <span className="opacity-60">关闭后不自动发，但下面所有开场白都会保留</span>
+                  </label>
+
+                  {openingOptions.length > 0 && (
+                    <div className="mt-2 space-y-1">
+                      {openingOptions.map((text, index) => {
+                        const active = greeting.trim() === text;
+                        return (
+                          <button
+                            key={`${index}-${text.slice(0, 16)}`}
+                            type="button"
+                            onClick={() => selectOpening(text)}
+                            className={`w-full text-left px-2 py-1.5 rounded border ts-10 transition-colors ${
+                              active
+                                ? "border-[#111] bg-[#111] text-white"
+                                : "border-[#999] hover:border-[#666]"
+                            }`}
+                          >
+                            <span className="block font-medium">
+                              开场白 {index + 1}{active ? " · 使用中" : ""}
+                            </span>
+                            <span className="block opacity-60 truncate">{text}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  <div className="ts-10 opacity-60 mt-2">当前选中的开场白（可直接改）</div>
+                  <AutoResizingTextarea
+                    value={greeting}
+                    onChange={setGreeting}
+                    placeholder="导入酒馆卡时会自动带进来，也可以手写……"
+                    minHeight={60}
+                    style={{
+                      width: "100%", background: "color-mix(in srgb, var(--c-input) 50%, transparent)",
+                      border: "1px dashed #666", padding: 8, fontSize: "calc(12px*var(--app-text-scale,1))", lineHeight: 1.5,
+                      fontFamily: "inherit", marginTop: 8
+                    }}
+                  />
+                </>
+              ) : greeting.trim() ? (
+                <p className="char-archive-p whitespace-pre-wrap break-words">{greeting}</p>
+              ) : (
+                <p className="ts-10 opacity-60 mt-2">开场白已关闭，不会自动发送。</p>
               )}
             </div>
           )}

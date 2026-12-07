@@ -114,16 +114,22 @@ export async function handleAcceptFriendRequest(
     clearRequestsForCharacter(characterId);
     dispatchFriendRequestUpdated();
 
-    // Reset autoReplied so the greeting flow doesn't interfere
+    // 酒馆卡自带开场白：直接作为角色说的第一句话，不再让 AI 另起一句；
+    // 没有开场白才让 ChatRoom 在挂载时触发一次 AI 回复。
+    const cardGreeting = (char?.greeting || "").trim();
     const sessions = loadChatSessions();
     const sessIdx = sessions.findIndex(s => s.id === session.id);
     if (sessIdx !== -1) {
-        sessions[sessIdx].autoReplied = true; // Mark as handled
+        sessions[sessIdx].autoReplied = true;
         saveChatSessions(sessions);
     }
-
-    // Set flag for ChatRoom to trigger AI reply on mount
-    if (typeof window !== "undefined") {
+    if (cardGreeting) {
+        pushChatMessage({
+            sessionId: session.id,
+            role: "assistant",
+            content: cardGreeting,
+        });
+    } else if (typeof window !== "undefined") {
         kvSet(PENDING_REPLY_PREFIX + session.id, "1");
     }
 
