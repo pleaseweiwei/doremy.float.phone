@@ -1150,12 +1150,12 @@ function BubbleColorPage({
 
         <div>
           <p className="ts-11 text-[var(--c-text)] mb-2">自定义</p>
-          <div className="grid grid-cols-4 gap-2">
+          <div className="flex justify-center gap-6">
             {customItems.map(item => {
               const currentValue = overrides[item.key] || item.fallback;
               const isActive = activeKey === item.key;
               return (
-                <div key={item.key} className="flex flex-col items-center cursor-pointer" onClick={() => setActiveKey(isActive ? null : item.key)}>
+                <div key={item.key} className="flex w-16 flex-col items-center cursor-pointer" onClick={() => setActiveKey(isActive ? null : item.key)}>
                   <div className="relative w-full aspect-square rounded-lg overflow-hidden border-2"
                     style={{
                       backgroundImage: "conic-gradient(#ccc 25%, #fff 25% 50%, #ccc 50% 75%, #fff 75%)",

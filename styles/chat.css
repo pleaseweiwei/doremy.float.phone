@@ -782,9 +782,9 @@
 
 .chat-input-bar.chat-input-bar-compact .chat-input-row .chat-plus-round {
   flex: 0 0 auto;
-  width: 34px;
-  height: 34px;
-  margin-bottom: 6px;
+  width: 26px;
+  height: 26px;
+  margin-bottom: 7px;
   padding: 0;
   border-radius: 50%;
   display: flex;
