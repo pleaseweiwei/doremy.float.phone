@@ -6636,7 +6636,7 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                             <div
                                 id={`message-${msg.id}`}
                                 className="chat-msg-wrapper"
-                                data-role={uiRole(msg)}
+                                data-role={msg.narration ? "system" : uiRole(msg)}
                                 {...(isEmptyBubble && renderMsg.reasoningText ? { "data-reasoning-empty": "" } : {})}
                                 {...(isConsecutive ? { "data-consecutive": "" } : {})}
                                 {...(activeMessageId === msg.id ? { "data-active": "" } : {})}
@@ -6648,7 +6648,14 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                                         {isMultiSelected && <Check size={14} strokeWidth={2.5} />}
                                     </span>
                                 )}
-                                {uiRole(msg) === "system" ? (
+                                {msg.narration ? (
+                                    <div
+                                        className="chat-narration"
+                                        onContextMenu={(e) => { e.preventDefault(); openMessageContextMenu(msg.id, { x: e.clientX, y: e.clientY }); }}
+                                    >
+                                        {msg.content}
+                                    </div>
+                                ) : uiRole(msg) === "system" ? (
                                     <div
                                         onPointerDown={(e) => { e.stopPropagation(); handleMessagePointerDown(e, msg.id); }}
                                         onPointerUp={(e) => {

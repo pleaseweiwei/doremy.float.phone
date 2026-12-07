@@ -609,7 +609,7 @@ export function ChatSettingsPanel({
         // 只重置这一条单聊：线上消息与线下短期记录都清掉，好友关系和其它会话不受影响
         clearChatSessionMessages(session.id);
         clearChatOfflineTurns(session.id);
-        pushChatMessage({ sessionId: session.id, role: "assistant", content: text, status: "sent" });
+        pushChatMessage({ sessionId: session.id, role: "assistant", content: text, status: "sent", narration: true });
         setGreetingConfirmText(null);
         setShowGreetingPicker(false);
         setGreetingSelectedIndex(null);

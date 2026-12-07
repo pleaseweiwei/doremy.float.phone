@@ -542,7 +542,8 @@ export function ChatMessageList({ onCloseApp, onOpenHistorySearch, activeSession
                                                     sessionId: newSession.id,
                                                     role: "assistant",
                                                     content: cardGreeting,
-                                                    status: "sent"
+                                                    status: "sent",
+                                                    narration: true
                                                 });
                                                 if (greetingText.trim()) {
                                                     kvSet(PENDING_REPLY_PREFIX + newSession.id, "1");

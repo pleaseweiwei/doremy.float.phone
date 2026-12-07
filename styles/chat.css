@@ -1267,6 +1267,20 @@
   overflow: visible;
 }
 
+/* ── 开场白旁白框：居中、半透明，多行完整展示 ── */
+.chat-narration {
+  max-width: min(92%, 420px);
+  padding: 10px 14px;
+  border-radius: 16px;
+  background: color-mix(in srgb, var(--c-text) 8%, transparent);
+  color: var(--c-text);
+  font-size: calc(11.5px*var(--app-text-scale,1));
+  line-height: 1.75;
+  text-align: center;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 .chat-blacklist-event {
   max-width: min(90%, 360px);
   white-space: normal;

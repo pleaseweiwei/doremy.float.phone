@@ -556,7 +556,7 @@ export function ChatContactsList({ onCloseApp, onSelectSession, onSelectMascot, 
                                             // 酒馆卡自带开场白：作为角色说的第一句话；用户没打招呼时不再让 AI 另起一句
                                             const cardGreeting = (addResult.greeting || "").trim();
                                             if (cardGreeting) {
-                                                pushChatMessage({ sessionId: newSession.id, role: "assistant", content: cardGreeting, status: "sent" });
+                                                pushChatMessage({ sessionId: newSession.id, role: "assistant", content: cardGreeting, status: "sent", narration: true });
                                                 if (!greetingText.trim()) {
                                                     const sessions = loadChatSessions();
                                                     const idx = sessions.findIndex(s => s.id === newSession.id);
