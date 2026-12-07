@@ -14,6 +14,8 @@ import {
   saveCharacters,
   loadBackgroundItems,
   saveBackgroundItems,
+  hasSeededBackgroundItems,
+  markBackgroundItemsSeeded,
   type CharacterImportData,
   type TavernWorldBookData,
 } from "@/lib/character-storage";
@@ -680,26 +682,37 @@ function CharListView({
       onUpdateChars(newChars);
     }
 
-    if (bgItems && bgItems.length === 0 && characters.length > 0) {
-      const newBgItems = [];
-      const numItems = Math.max(15, characters.length * 4);
-      for (let i = 0; i < numItems; i++) {
-        const hash = (i * 31) ^ 0x6a;
-        const cx = (hash % 85);
-        const totalHeight = 40 + Math.ceil(characters.length / 2) * 200 + 200;
-        const cy = 20 + (hash * 17 % totalHeight);
+    if (bgItems && bgItems.length > 0) {
+      // 画布上已有装饰物（老用户/自己摆过）→ 记下“铺过了”，以后清空也不再自动补。
+      if (!hasSeededBackgroundItems()) markBackgroundItemsSeeded();
+    } else if (bgItems && characters.length > 0 && !hasSeededBackgroundItems()) {
+      // 只有「这块画布还没摆过任何角色」才自动铺装饰物（首次使用）。
+      // 已经有角色位置 = 老画布：只记标记、不补。删光纸片后再导入角色也不会复活。
+      const alreadyPlaced = characters.some(c => c.canvasX !== undefined || c.canvasY !== undefined);
+      if (alreadyPlaced) {
+        markBackgroundItemsSeeded();
+      } else {
+        const newBgItems = [];
+        const numItems = Math.max(15, characters.length * 4);
+        for (let i = 0; i < numItems; i++) {
+          const hash = (i * 31) ^ 0x6a;
+          const cx = (hash % 85);
+          const totalHeight = 40 + Math.ceil(characters.length / 2) * 200 + 200;
+          const cy = 20 + (hash * 17 % totalHeight);
 
-        const typeMap = ['a4', 'yellow-note', 'blue-note', 'torn', 'grid', 'scrap'] as const;
-        newBgItems.push({
-          id: `bg_${Date.now()}_${i}`,
-          type: typeMap[hash % 6],
-          x: (cx / 100) * (typeof window !== 'undefined' ? window.innerWidth : 400),
-          y: cy,
-          rot: (hash % 60) - 30,
-          zIndex: i
-        });
+          const typeMap = ['a4', 'yellow-note', 'blue-note', 'torn', 'grid', 'scrap'] as const;
+          newBgItems.push({
+            id: `bg_${Date.now()}_${i}`,
+            type: typeMap[hash % 6],
+            x: (cx / 100) * (typeof window !== 'undefined' ? window.innerWidth : 400),
+            y: cy,
+            rot: (hash % 60) - 30,
+            zIndex: i
+          });
+        }
+        onUpdateBgItems(newBgItems);
+        markBackgroundItemsSeeded();
       }
-      onUpdateBgItems(newBgItems);
     }
   }, [characters.length]);
 
@@ -833,6 +846,7 @@ function CharListView({
           worldId: currentWorldId,
         };
         onUpdateBgItems([...(bgItems || []), newItem]);
+        markBackgroundItemsSeeded();
         setPendingBgType(null);
         onNotice("已放置道具");
       }
@@ -1466,6 +1480,8 @@ function CharListView({
                     onNotice?.("已销毁调查档案");
                   } else {
                     onUpdateBgItems((bgItems || []).filter(b => b.id !== target.id));
+                    // 用户主动丢弃纸片 = 明确表示不想要，记下来，别下次又自动补。
+                    markBackgroundItemsSeeded();
                     onNotice?.("已销毁散落物件");
                   }
                   setDeleteConfirm(null);

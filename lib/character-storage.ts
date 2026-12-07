@@ -106,6 +106,31 @@ export function saveBackgroundItems(items: CanvasBgItem[]): void {
   kvSet(BG_ITEMS_STORAGE_KEY, JSON.stringify(items));
 }
 
+/**
+ * 画布装饰物（档案/便签/碎片那些纸片）只在第一次铺一次。
+ * 以前是「画布空了就自动补满」，用户把纸片全删掉后，下次进来又被补一批，删不干净。
+ * 用这个标记记住「已经自动铺过 / 用户自己整理过」，之后清空就保持清空。
+ */
+const BG_ITEMS_SEEDED_KEY = "ai_phone_bg_items_seeded_v1";
+
+export function hasSeededBackgroundItems(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    return kvGet(BG_ITEMS_SEEDED_KEY) === "1";
+  } catch {
+    return true;
+  }
+}
+
+export function markBackgroundItemsSeeded(): void {
+  if (typeof window === "undefined") return;
+  try {
+    kvSet(BG_ITEMS_SEEDED_KEY, "1");
+  } catch {
+    // 存储不可用时宁可下次再铺一次，也不要影响画布本身
+  }
+}
+
 function isValidBgItem(x: unknown): x is CanvasBgItem {
   return (
     typeof x === "object" &&
