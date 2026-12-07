@@ -1726,7 +1726,13 @@ export function DesktopShell({ initialThemeProfile, initialThemeAssets }: Deskto
     for (const [key, value] of Object.entries(restOverrides)) {
       if (key.startsWith("--") && value) vars.push(`  ${key}: ${value};`);
     }
-    return `:root {\n${vars.join("\n")}\n}`;
+    // 聊天 App 有自己独立的色板（.chat-app 会覆盖 :root），气泡颜色要再写一份到它身上才生效。
+    const bubbleVars = ["--c-bubble-self", "--c-bubble-self-text", "--c-bubble-other", "--c-bubble-other-text"]
+      .filter(key => Boolean(restOverrides[key]));
+    const bubbleCSS = bubbleVars.length
+      ? `\n.chat-app {\n${bubbleVars.map(key => `  ${key}: ${restOverrides[key]};`).join("\n")}\n}`
+      : "";
+    return `:root {\n${vars.join("\n")}\n}${bubbleCSS}`;
   }, [cssOverrides, resolvedFontFamily]);
   const uploadedFontOverrideCSS = useMemo(() => {
     if (!fontDataUrl) return "";

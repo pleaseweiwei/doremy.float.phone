@@ -905,6 +905,19 @@ export function ImageGenerationSettings() {
                                 选择尺寸后会自动在末尾追加一句「{RATIO_HINT_MARKER}…」构图提示，用于纠正部分不认 size 参数的接口（如 gpt-image-2）。可手动修改或删除。
                             </p>
                         </div>
+
+                        <div className="flex flex-col gap-1">
+                            <label className="menu-desc ml-1">负面提示词（可选）</label>
+                            <Textarea
+                                value={activeOpenAiPreset.negativePrompt || ""}
+                                onChange={(event) => updateOpenAiPreset({ negativePrompt: event.target.value })}
+                                placeholder="留空就完全不发送。外接中转大多不收这个字段；如果商家支持，会作为 negative_prompt 一起发过去。"
+                                rows={3}
+                            />
+                            <p className="menu-desc ml-1 opacity-70">
+                                标准 OpenAI 生图接口没有负面提示词；这里填了会额外带一个 negative_prompt 字段。中转商不支持的话会被忽略，不影响正常出图。
+                            </p>
+                        </div>
                     </>
                 )}
 

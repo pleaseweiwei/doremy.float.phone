@@ -332,6 +332,7 @@ async function runImageGeneration(input: ImageGenerationRequest): Promise<{ stat
       form.set("prompt", prompt);
       if (input.size && input.size !== "auto") form.set("size", input.size);
       if (input.quality && input.quality !== "auto") form.set("quality", input.quality);
+      if (input.negativePrompt?.trim()) form.set("negative_prompt", input.negativePrompt.trim());
       convertedReferences.forEach((converted, index) => {
         if (!converted) return;
         const fieldName = convertedReferences.length > 1 ? "image[]" : "image";
@@ -343,6 +344,7 @@ async function runImageGeneration(input: ImageGenerationRequest): Promise<{ stat
       body = JSON.stringify({
         model,
         prompt,
+        ...(input.negativePrompt?.trim() ? { negative_prompt: input.negativePrompt.trim() } : {}),
         ...(input.size && input.size !== "auto" ? { size: input.size } : {}),
         ...(input.quality && input.quality !== "auto" ? { quality: input.quality } : {}),
       });

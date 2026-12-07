@@ -413,6 +413,7 @@ async function generateImageDirect(params: {
     form.set("prompt", prompt);
     if (settings.size && settings.size !== "auto") form.set("size", settings.size);
     if (settings.quality && settings.quality !== "auto") form.set("quality", settings.quality);
+    if (settings.negativePrompt?.trim()) form.set("negative_prompt", settings.negativePrompt.trim());
     convertedReferences.forEach((converted, index) => {
       if (!converted) return;
       // OpenAI Images edits accepts repeated image[] inputs. Keep the legacy single-image
@@ -426,6 +427,8 @@ async function generateImageDirect(params: {
     body = JSON.stringify({
       model: settings.model,
       prompt,
+      // 外接中转不一定认这个字段：只有用户填了才带，留空就完全不出现在请求里。
+      ...(settings.negativePrompt?.trim() ? { negative_prompt: settings.negativePrompt.trim() } : {}),
       ...(settings.size && settings.size !== "auto" ? { size: settings.size } : {}),
       ...(settings.quality && settings.quality !== "auto" ? { quality: settings.quality } : {}),
     });
@@ -524,6 +527,7 @@ async function generateImageViaServer(params: {
         prompt,
         size: settings.size,
         quality: settings.quality,
+        negativePrompt: settings.negativePrompt,
         referenceImageDataUrls: referenceImageDataUrls.length ? referenceImageDataUrls : undefined,
       }),
     });

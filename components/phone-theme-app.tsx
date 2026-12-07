@@ -9,6 +9,7 @@ import {
   Code2,
   Download,
   LayoutGrid,
+  MessageSquare,
   PaintBucket,
   Plus,
   RotateCcw,
@@ -74,6 +75,7 @@ import {
 type ThemeSection =
   | "menu"
   | "palette"
+  | "bubbles"
   | "wallpaper"
   | "icons"
   | "widgets"
@@ -113,6 +115,10 @@ function IconChevronRight() {
 
 function IconPalette() {
   return <PaintBucket size={22} strokeWidth={1.75} />;
+}
+
+function IconBubble() {
+  return <MessageSquare size={22} strokeWidth={1.75} />;
 }
 
 function IconWallpaper() {
@@ -162,6 +168,7 @@ const MENU_ITEMS: Array<{
   glow?: string;
 }> = [
   { section: "palette", icon: IconPalette, label: "主题色", desc: "调色板预设", color: BINDING_ACCENTS.preset, glow: `color-mix(in srgb, ${BINDING_ACCENTS.preset} 35%, transparent)`, glass: "palette" },
+  { section: "bubbles", icon: IconBubble, label: "聊天气泡", desc: "我的 / 对方气泡颜色", color: BINDING_ACCENTS.embedding, glow: `color-mix(in srgb, ${BINDING_ACCENTS.embedding} 35%, transparent)`, glass: "palette" },
   { section: "wallpaper", icon: IconWallpaper, label: "壁纸", desc: "桌面背景", color: BINDING_ACCENTS.api, glow: `color-mix(in srgb, ${BINDING_ACCENTS.api} 35%, transparent)`, glass: "wallpaper" },
   { section: "icons", icon: IconGrid, label: "图标", desc: "应用图标", color: BINDING_ACCENTS.regex, glow: `color-mix(in srgb, ${BINDING_ACCENTS.regex} 35%, transparent)`, glass: "icons" },
   { section: "widgets", icon: IconWidgets, label: "桌面组件", desc: "小组件", color: BINDING_ACCENTS.voice, glow: `color-mix(in srgb, ${BINDING_ACCENTS.voice} 35%, transparent)`, glass: "widgets" },
@@ -179,6 +186,7 @@ const menuIconStyle = (color?: string): CSSProperties => ({
 
 const SECTION_TITLES: Record<Exclude<ThemeSection, "menu">, string> = {
   palette: "\u4E3B\u9898\u8272",
+  bubbles: "\u804A\u5929\u6C14\u6CE1",
   wallpaper: "\u58C1\u7EB8",
   icons: "\u56FE\u6807",
   widgets: "\u684C\u9762\u7EC4\u4EF6",
@@ -187,7 +195,7 @@ const SECTION_TITLES: Record<Exclude<ThemeSection, "menu">, string> = {
   css: "CSS \u53D8\u91CF",
 };
 
-const THEME_SECTIONS = new Set<string>(["menu", "palette", "wallpaper", "icons", "widgets", "case", "text", "css"]);
+const THEME_SECTIONS = new Set<string>(["menu", "palette", "bubbles", "wallpaper", "icons", "widgets", "case", "text", "css"]);
 
 function isThemeSection(value: string): value is ThemeSection {
   return THEME_SECTIONS.has(value);
@@ -540,6 +548,8 @@ export function PhoneThemeApp({
           />
         ) : section === "palette" ? (
           <PalettePresetPage draft={draft} onDraftChange={onDraftChange} onApply={onApply} onNotice={onNotice} />
+        ) : section === "bubbles" ? (
+          <BubbleColorPage draft={draft} onDraftChange={onDraftChange} onApply={onApply} onNotice={onNotice} />
         ) : section === "css" ? (
           <GlobalCSSPage draft={draft} onDraftChange={onDraftChange} onApply={onApply} onNotice={onNotice} />
         ) : section === "icons" ? (
@@ -989,6 +999,206 @@ function PalettePresetPage({
           type="button"
           className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[20px] bg-black px-4 text-xs font-bold text-white shadow-sm transition-all hover:bg-gray-800 hover:shadow-md active:scale-95 focus:outline-none"
           onClick={handleApplyAll}
+        >
+          <PaintBucket size={15} strokeWidth={1.8} />
+          <span>应用</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/* ══════════════════════════════════════════
+   Chat Bubble Colors Page
+   ══════════════════════════════════════════ */
+
+type BubblePreset = {
+  id: string;
+  name: string;
+  self: string;
+  selfText: string;
+  other: string;
+  otherText: string;
+};
+
+const BUBBLE_PRESETS: BubblePreset[] = [
+  { id: "white-pink", name: "白粉", self: "#F6D9E2", selfText: "#5E3B45", other: "#FFFFFF", otherText: "#4A4A4A" },
+  { id: "black-white", name: "黑白", self: "#111111", selfText: "#FFFFFF", other: "#FFFFFF", otherText: "#111111" },
+  { id: "dark-gray", name: "深灰", self: "#3A3A3C", selfText: "#FFFFFF", other: "#EDEDED", otherText: "#1C1C1E" },
+  { id: "mint-chocolate", name: "薄荷巧", self: "#D9EBE2", selfText: "#33463D", other: "#6F4A3A", otherText: "#FBEFE6" },
+];
+
+const BUBBLE_OVERRIDE_KEYS = ["--c-bubble-self", "--c-bubble-self-text", "--c-bubble-other", "--c-bubble-other-text"];
+
+/** 按底色亮度挑一个看得清的文字色：浅底深字，深底白字 */
+function contrastTextFor(color: string): string {
+  const { hex } = parseColorAlpha(color);
+  const r = parseInt(hex.slice(1, 3), 16) / 255;
+  const g = parseInt(hex.slice(3, 5), 16) / 255;
+  const b = parseInt(hex.slice(5, 7), 16) / 255;
+  const linear = (c: number) => (c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
+  const luminance = 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b);
+  return luminance > 0.55 ? "#1C1C1E" : "#FFFFFF";
+}
+
+function BubbleColorPage({
+  draft,
+  onDraftChange,
+  onApply,
+  onNotice,
+}: {
+  draft: ThemeProfile;
+  onDraftChange: (next: ThemeProfile) => void;
+  onApply: (next: ThemeProfile) => Promise<void> | void;
+  onNotice: (text: string) => void;
+}) {
+  const [activeKey, setActiveKey] = useState<string | null>(null);
+  const overrides = draft.cssOverrides;
+
+  const buildNext = (patch: Record<string, string>) =>
+    normalizeThemeProfile({ ...draft, cssOverrides: { ...overrides, ...patch } });
+
+  const activePresetId = BUBBLE_PRESETS.find(preset =>
+    overrides["--c-bubble-self"] === preset.self
+    && overrides["--c-bubble-other"] === preset.other
+  )?.id || null;
+
+  const applyPreset = (preset: BubblePreset) => {
+    const next = buildNext({
+      "--c-bubble-self": preset.self,
+      "--c-bubble-self-text": preset.selfText,
+      "--c-bubble-other": preset.other,
+      "--c-bubble-other-text": preset.otherText,
+    });
+    onDraftChange(next);
+    onApply(next);
+    onNotice(`已套用「${preset.name}」气泡配色`);
+  };
+
+  const updateCustomColor = (key: string, textKey: string, value: string) => {
+    const patch: Record<string, string> = { [key]: value };
+    if (value.startsWith("#") && value.length === 7) patch[textKey] = contrastTextFor(value);
+    onDraftChange(buildNext(patch));
+  };
+
+  const resetBubbles = () => {
+    const nextOverrides = { ...overrides };
+    for (const key of BUBBLE_OVERRIDE_KEYS) delete nextOverrides[key];
+    const next = normalizeThemeProfile({ ...draft, cssOverrides: nextOverrides });
+    onDraftChange(next);
+    onApply(next);
+    onNotice("已恢复默认气泡颜色");
+  };
+
+  const customItems = [
+    { key: "--c-bubble-self", textKey: "--c-bubble-self-text", label: "我的气泡", fallback: "#95EC69" },
+    { key: "--c-bubble-other", textKey: "--c-bubble-other-text", label: "对方气泡", fallback: "#FFFFFF" },
+  ];
+
+  return (
+    <div className="theme-section-page" data-bottom-reserve>
+      <div className="flex flex-col gap-4">
+        <div>
+          <p className="ts-11 text-[var(--c-text)] mb-2">预设</p>
+          <div className="grid grid-cols-2 gap-2">
+            {BUBBLE_PRESETS.map(preset => {
+              const active = activePresetId === preset.id;
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => applyPreset(preset)}
+                  className="rounded-xl p-2 text-left transition-all active:scale-[0.98]"
+                  style={{
+                    background: "var(--c-card)",
+                    border: `1.5px solid ${active ? "var(--c-icon-active)" : "var(--c-card-border)"}`,
+                  }}
+                >
+                  <div className="rounded-lg p-2" style={{ background: "var(--c-input)" }}>
+                    <div className="flex mb-1.5">
+                      <span className="ts-10 px-2 py-1 rounded-full" style={{ background: preset.other, color: preset.otherText }}>在的，怎么啦</span>
+                    </div>
+                    <div className="flex justify-end">
+                      <span className="ts-10 px-2 py-1 rounded-full" style={{ background: preset.self, color: preset.selfText }}>晚上好呀</span>
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between mt-2">
+                    <span className="ts-12 font-medium text-[var(--c-text-title)]">{preset.name}</span>
+                    {active && <span className="ts-10 text-[var(--c-icon-active)]">使用中</span>}
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div>
+          <p className="ts-11 text-[var(--c-text)] mb-2">自定义</p>
+          <div className="grid grid-cols-4 gap-2">
+            {customItems.map(item => {
+              const currentValue = overrides[item.key] || item.fallback;
+              const isActive = activeKey === item.key;
+              return (
+                <div key={item.key} className="flex flex-col items-center cursor-pointer" onClick={() => setActiveKey(isActive ? null : item.key)}>
+                  <div className="relative w-full aspect-square rounded-lg overflow-hidden border-2"
+                    style={{
+                      backgroundImage: "conic-gradient(#ccc 25%, #fff 25% 50%, #ccc 50% 75%, #fff 75%)",
+                      backgroundSize: "8px 8px",
+                      borderColor: isActive ? "var(--c-icon-active)" : "var(--c-card-border)",
+                    }}>
+                    <div className="absolute inset-0" style={{ background: currentValue }} />
+                  </div>
+                  <div className="ts-10 font-medium mt-1 text-center leading-tight truncate w-full">{item.label}</div>
+                </div>
+              );
+            })}
+          </div>
+          {activeKey && (() => {
+            const item = customItems.find(entry => entry.key === activeKey);
+            if (!item) return null;
+            const currentValue = overrides[item.key] || item.fallback;
+            const { hex, alpha } = parseColorAlpha(currentValue);
+            return (
+              <div className="mt-3 rounded-xl bg-[var(--c-card)] border border-[var(--c-card-border)] overflow-hidden">
+                <label className="relative block w-full h-[120px] cursor-pointer"
+                  style={{ backgroundImage: "conic-gradient(#ccc 25%, #fff 25% 50%, #ccc 50% 75%)", backgroundSize: "12px 12px" }}>
+                  <div className="absolute inset-0" style={{ background: currentValue }} />
+                  <input type="color" value={hex}
+                    onChange={(e) => updateCustomColor(item.key, item.textKey, buildColor(e.target.value, alpha))}
+                    className="absolute inset-0 opacity-0 cursor-pointer" />
+                </label>
+                <div className="px-3 py-2.5 flex flex-col gap-2">
+                  <div className="flex items-center gap-2">
+                    <span className="ts-11 text-[var(--c-text)] flex-shrink-0">透明度</span>
+                    <input type="range" min={0} max={100} step="any"
+                      value={alpha * 100}
+                      onChange={(e) => updateCustomColor(item.key, item.textKey, buildColor(hex, Number(e.target.value) / 100))}
+                      className="ui-slider flex-1" />
+                    <span className="ui-slider-value">{Math.round(alpha * 100)}%</span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="ts-12 font-medium">{item.label}</span>
+                    <span className="ts-10 text-[var(--c-text)] font-mono">{item.key}</span>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </div>
+      </div>
+      <div className="flex items-center gap-2 mt-4">
+        <button
+          type="button"
+          className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[20px] border border-black/10 bg-white px-4 text-xs font-bold text-gray-800 shadow-sm transition-all hover:bg-gray-50 hover:shadow-md active:scale-95 focus:outline-none"
+          onClick={resetBubbles}
+        >
+          <RotateCcw size={15} strokeWidth={1.8} />
+          <span>重置</span>
+        </button>
+        <button
+          type="button"
+          className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-[20px] bg-black px-4 text-xs font-bold text-white shadow-sm transition-all hover:bg-gray-800 hover:shadow-md active:scale-95 focus:outline-none"
+          onClick={() => { onApply(draft); onNotice("气泡颜色已应用"); }}
         >
           <PaintBucket size={15} strokeWidth={1.8} />
           <span>应用</span>

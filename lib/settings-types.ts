@@ -212,6 +212,8 @@ export type OpenAiImagePreset = {
     size: string;
     quality: string;
     extraPrompt: string;
+    /** 可选：外接中转若支持 negative_prompt，会随请求一起发送；留空则完全不发。 */
+    negativePrompt?: string;
 };
 
 export type ImageHostingProvider = "none" | "imgbb";
@@ -259,6 +261,8 @@ export type ImageGenerationSettings = {
     size: string;
     quality: string;
     extraPrompt: string;
+    /** 可选：OpenAI 兼容模式下随请求发送的 negative_prompt。 */
+    negativePrompt?: string;
     /** 身份参考图发送模式：多图（推荐）/ 拼图（兼容单图服务）/ 仅当前角色。 */
     referenceImageMode?: "multi" | "collage" | "current";
     openaiPresets?: OpenAiImagePreset[];

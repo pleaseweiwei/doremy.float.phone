@@ -1090,11 +1090,11 @@
 }
 .chat-bubble-role-user {
   background: var(--c-bubble-self);
-  color: #fff;
+  color: var(--c-bubble-self-text, #fff);
 }
 .chat-bubble-role-assistant {
   background: var(--c-bubble-other);
-  color: var(--c-text-title);
+  color: var(--c-bubble-other-text, var(--c-text-title));
 }
 
 /* ── Context menu ── */
