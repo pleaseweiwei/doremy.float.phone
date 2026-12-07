@@ -54,7 +54,7 @@ import { SessionChatSoundsSection } from "@/components/chat/session-chat-sounds"
 import { ChevronRight, Image as ImageIcon, Video, Mic, UserMinus, UserPlus, Users, Pin, Ban, MessageSquare, Search, AlertCircle, Code, Laptop, Trash2, Smile, Sparkles, X, Play, Upload, Download, Save, FolderOpen, Camera, RefreshCw, type LucideIcon } from "lucide-react";
 import { BINDING_ACCENTS, CONTENT_APP_ACCENTS } from "@/lib/ui-accent-colors";
 import CSSSchemeBar from "@/components/ui/css-scheme-picker";
-import { ConfirmDialog } from "@/components/ui/modal";
+import { ConfirmDialog, BottomSheet } from "@/components/ui/modal";
 import { CHAT_SESSION_CSS_EXAMPLE } from "@/lib/css-examples";
 import { Toggle, Input } from "@/components/ui/form";
 import { PageShell } from "@/components/ui/page-shell";
@@ -341,6 +341,10 @@ export function ChatSettingsPanel({
     const [draftRender, setDraftRender] = useState("");
     const [statusPreviewRaw, setStatusPreviewRaw] = useState(STATUS_REGION_STARTER_PREVIEW);
     const [previewHtml, setPreviewHtml] = useState("");
+    // 开场白切换：列表可选，确认后会清空当前单聊并让角色用新开场白重新开口
+    const [showGreetingPicker, setShowGreetingPicker] = useState(false);
+    const [greetingSelectedIndex, setGreetingSelectedIndex] = useState<number | null>(null);
+    const [greetingConfirmText, setGreetingConfirmText] = useState<string | null>(null);
     const statusImportInputRef = useRef<HTMLInputElement | null>(null);
     // 状态栏方案库：复用 CSS 方案存储，负载为 JSON（契约+渲染+示例数据），全局跨会话
     const STATUS_SCHEME_TARGET = STATUS_REGION_SCHEME_TARGET;
@@ -583,6 +587,34 @@ export function ChatSettingsPanel({
 
     const characters = loadCharacters();
     const character = characters.find(c => c.id === session.contactId);
+
+    // 酒馆卡带来的开场白：当前使用的那条 + 备用开场白，去重后给用户切换
+    const greetingOptions = Array.from(new Set(
+        [character?.greeting || "", ...(character?.alternateGreetings || [])]
+            .map(text => text.trim())
+            .filter(Boolean)
+    ));
+    const currentGreetingIndex = greetingOptions.indexOf((character?.greeting || "").trim());
+
+    const openGreetingPicker = () => {
+        setGreetingSelectedIndex(currentGreetingIndex >= 0 ? currentGreetingIndex : null);
+        setShowGreetingPicker(true);
+    };
+
+    const applyGreetingAsOpening = (text: string) => {
+        const latest = loadCharacters();
+        saveCharacters(latest.map(item => item.id === session.contactId
+            ? { ...item, greeting: text, updatedAt: new Date().toISOString() }
+            : item));
+        // 只重置这一条单聊：线上消息与线下短期记录都清掉，好友关系和其它会话不受影响
+        clearChatSessionMessages(session.id);
+        clearChatOfflineTurns(session.id);
+        pushChatMessage({ sessionId: session.id, role: "assistant", content: text, status: "sent" });
+        setGreetingConfirmText(null);
+        setShowGreetingPicker(false);
+        setGreetingSelectedIndex(null);
+        onClose();
+    };
 
     const characterName = session.isGroup
         ? (groupName || session.groupName || "群聊")
@@ -1117,6 +1149,16 @@ export function ChatSettingsPanel({
                                 </div>
                                 <ChevronRight size={16} />
                             </div>
+                        </button>
+                    )}
+                    {!session.isGroup && greetingOptions.length > 0 && (
+                        <button className="menu-item" onClick={openGreetingPicker}>
+                            <ChatInfoIcon icon={MessageSquare} color={BINDING_ACCENTS.preset} />
+                            <div className="menu-label-group">
+                                <span className="menu-label">开场白</span>
+                                <span className="menu-desc">换一条当第一句，会清空当前聊天记录</span>
+                            </div>
+                            <div className="menu-right"><ChevronRight size={16} /></div>
                         </button>
                     )}
                     <button className="menu-item" onClick={openSearchPanel}>
@@ -1839,6 +1881,96 @@ export function ChatSettingsPanel({
 
             {/* Modal: Screen Effects */}
             {showScreenEffects && <ScreenEffectSettingsModal onClose={() => setShowScreenEffects(false)} />}
+
+            {/* Modal: 选择开场白 */}
+            {showGreetingPicker && (
+                <BottomSheet title="开场白" onClose={() => { setShowGreetingPicker(false); setGreetingSelectedIndex(null); }}>
+                    <p className="menu-desc" style={{ margin: "0 0 10px", lineHeight: 1.5 }}>
+                        点一条展开看全文。换新的开场白会清空当前聊天记录，然后用它重新开口。
+                    </p>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: "52vh", overflowY: "auto", paddingRight: 2 }}>
+                        {greetingOptions.map((text, index) => {
+                            const selected = greetingSelectedIndex === index;
+                            return (
+                                <div
+                                    key={index}
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-pressed={selected}
+                                    onClick={() => setGreetingSelectedIndex(selected ? null : index)}
+                                    onKeyDown={(event) => {
+                                        if (event.key === "Enter" || event.key === " ") {
+                                            event.preventDefault();
+                                            setGreetingSelectedIndex(selected ? null : index);
+                                        }
+                                    }}
+                                    style={{
+                                        padding: "10px 12px",
+                                        borderRadius: 12,
+                                        border: `1px solid ${selected ? "var(--c-icon-active)" : "var(--c-border)"}`,
+                                        background: selected ? "color-mix(in srgb, var(--c-icon-active) 8%, transparent)" : "transparent",
+                                        cursor: "pointer",
+                                    }}
+                                >
+                                    <div style={{ display: "flex", alignItems: "center", gap: 6, fontSize: 11, opacity: 0.65, marginBottom: 4 }}>
+                                        <span>开场白 {index + 1}</span>
+                                        {index === currentGreetingIndex && (
+                                            <span style={{ padding: "1px 6px", borderRadius: 999, background: "var(--c-icon-active)", color: "#fff", fontSize: 10 }}>使用中</span>
+                                        )}
+                                        <span style={{ marginLeft: "auto" }}>{selected ? "收起" : "展开"}</span>
+                                    </div>
+                                    <div
+                                        style={{
+                                            fontSize: "calc(12.5px*var(--app-text-scale,1))",
+                                            lineHeight: 1.6,
+                                            whiteSpace: "pre-wrap",
+                                            wordBreak: "break-word",
+                                            ...(selected ? {} : { display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" as const, overflow: "hidden" }),
+                                        }}
+                                    >
+                                        {text}
+                                    </div>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    <button
+                        type="button"
+                        disabled={greetingSelectedIndex === null}
+                        onClick={() => {
+                            if (greetingSelectedIndex === null) return;
+                            setGreetingConfirmText(greetingOptions[greetingSelectedIndex]);
+                        }}
+                        style={{
+                            marginTop: 12,
+                            width: "100%",
+                            padding: "11px 0",
+                            borderRadius: 999,
+                            border: 0,
+                            background: "#111",
+                            color: "#fff",
+                            fontSize: 13,
+                            opacity: greetingSelectedIndex === null ? 0.4 : 1,
+                            cursor: greetingSelectedIndex === null ? "default" : "pointer",
+                        }}
+                    >
+                        用这条开场白
+                    </button>
+                </BottomSheet>
+            )}
+
+            {greetingConfirmText && (
+                <ConfirmDialog
+                    title="换成这条开场白？"
+                    message="选了这条开场白之后，当前的聊天记录会全部清除（线下记录也一并清空），然后 TA 会用这条开场白重新开口。清空后无法恢复，是否继续？"
+                    icon={AlertCircle}
+                    variant="danger"
+                    confirmLabel="确定"
+                    cancelLabel="取消"
+                    onConfirm={() => applyGreetingAsOpening(greetingConfirmText)}
+                    onCancel={() => setGreetingConfirmText(null)}
+                />
+            )}
 
             {/* Modal: Confirm Clear History */}
             {showConfirmClear && (
