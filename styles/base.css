@@ -63,6 +63,13 @@ a {
   background: var(--c-input);
 }
 
+/* Netlify 免费版会往页面右下角注入一个 fixed iframe 角标（#nl-badge-frame），
+   尺寸 216×92，正好压住聊天输入栏的发送/星星按钮。它不是小手机的功能，直接隐藏。 */
+#nl-badge-frame,
+#nl-hud-frame {
+  display: none !important;
+}
+
 .splash-shell-wrap {
   gap: 0;
   width: var(--phone-total-width);

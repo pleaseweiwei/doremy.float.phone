@@ -759,6 +759,16 @@
   padding: 6px 0 0;
 }
 
+/* 精简输入栏：左侧「＋」收纳所有工具，右侧只留发送和星星（AI 回复）。 */
+.chat-input-bar.chat-input-bar-compact .chat-input-actions {
+  justify-content: flex-start;
+  gap: 16px;
+}
+
+.chat-input-bar.chat-input-bar-compact .chat-input-actions .chat-send-btn {
+  margin-left: auto;
+}
+
 .chat-input-bar .chat-input-actions .ui-bare-btn {
   font-size: 0;
 }

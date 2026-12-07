@@ -942,7 +942,7 @@ const DEFAULT_CHAT_APP_SETTINGS: ChatAppSettings = {
     timeAware: true,
     promptViewerEnabled: false,
     quickActionEnabled: false,
-    enterToSendEnabled: false,
+    enterToSendEnabled: true,
     floatingDockEnabled: false,
 };
 
