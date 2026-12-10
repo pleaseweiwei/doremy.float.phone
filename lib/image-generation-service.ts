@@ -1,5 +1,6 @@
 import type { ImageGenerationSettings, NovelAiPreset } from "./settings-types";
-import { loadBindingConfig, loadImageGenerationSettings, resolveBinding, DEFAULT_NOVELAI_PRESET } from "./settings-storage";
+import { loadApiConfigs, loadBindingConfig, loadImageGenerationSettings, resolveBinding, DEFAULT_NOVELAI_PRESET } from "./settings-storage";
+import { simpleLLMCall } from "./api-helpers";
 import { applyImageGenerationBinding } from "./image-generation-binding";
 import JSZip from "jszip";
 import { getChatImageFromIndexedDB } from "./chat-asset-storage";
@@ -834,6 +835,81 @@ function descriptionExplicitlyIncludesPlayer(description: string): boolean {
 
 const DEFAULT_IDENTITY_FACE_CROP = { x: 0.27, y: 0.12, size: 0.46 };
 
+// NovelAI 的文本编码器只认英文标签，中文描述会被整段忽略。这里在发请求前用用户
+// 现有的文字模型把它转成英文 Danbooru 标签；失败就退回原文，不影响生图本身。
+const NAI_PROMPT_TRANSLATION_CACHE = new Map<string, string>();
+const NAI_PROMPT_TRANSLATION_CACHE_LIMIT = 80;
+const NAI_PROMPT_TRANSLATION_TIMEOUT_MS = 20_000;
+
+function containsCjk(text: string): boolean {
+  return /[\u3400-\u9fff\uf900-\ufaff]/.test(text);
+}
+
+async function translatePromptForNovelAi(
+  text: string,
+  characterId: string | undefined,
+  appId: string | undefined,
+  signal: AbortSignal | undefined,
+): Promise<string | null> {
+  const source = text.trim();
+  if (!source || !containsCjk(source)) return null;
+
+  const cached = NAI_PROMPT_TRANSLATION_CACHE.get(source);
+  if (cached) return cached;
+
+  try {
+    const configs = loadApiConfigs();
+    if (configs.length === 0) return null;
+    const slot = resolveBinding(loadBindingConfig(), characterId, appId ?? "chat");
+    const config = configs.find(item => item.id === slot.apiConfigId && item.apiKey)
+      ?? configs.find(item => item.apiKey);
+    if (!config) return null;
+
+    const controller = new AbortController();
+    const onOuterAbort = () => controller.abort();
+    if (signal) signal.addEventListener("abort", onOuterAbort, { once: true });
+    const timer = setTimeout(() => controller.abort(), NAI_PROMPT_TRANSLATION_TIMEOUT_MS);
+
+    let content: string | null = null;
+    try {
+      const result = await simpleLLMCall(config, [
+        {
+          role: "system",
+          content: "你是 NovelAI 提示词转换器。把用户给出的中文画面与人物描述转换成英文 Danbooru 风格标签，用英文逗号分隔。只输出标签本身：不要解释、不要编号、不要完整句子、不要任何中文。保留已有的英文标签和 (tag:1.2) 之类的权重写法。",
+        },
+        { role: "user", content: source.slice(0, 4000) },
+      ], {
+        temperature: 0.2,
+        max_tokens: 400,
+        signal: controller.signal,
+        label: "生图提示词翻译",
+      });
+      content = result.content?.trim() || null;
+    } finally {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener("abort", onOuterAbort);
+    }
+
+    if (!content) return null;
+    const cleaned = content
+      .replace(/^```[a-z]*\s*/i, "")
+      .replace(/```$/g, "")
+      .replace(/^(?:tags?|prompt|提示词)\s*[:：]\s*/i, "")
+      .replace(/\s*\n+\s*/g, ", ")
+      .trim();
+    if (!cleaned || containsCjk(cleaned)) return null;
+
+    if (NAI_PROMPT_TRANSLATION_CACHE.size >= NAI_PROMPT_TRANSLATION_CACHE_LIMIT) {
+      const oldest = NAI_PROMPT_TRANSLATION_CACHE.keys().next().value;
+      if (oldest) NAI_PROMPT_TRANSLATION_CACHE.delete(oldest);
+    }
+    NAI_PROMPT_TRANSLATION_CACHE.set(source, cleaned);
+    return cleaned;
+  } catch {
+    return null;
+  }
+}
+
 async function generateImageFromConfiguredApiInternal(params: {
   description: string;
   characterId?: string;
@@ -924,10 +1000,17 @@ async function generateImageFromConfiguredApiInternal(params: {
       : [DEFAULT_NOVELAI_PRESET];
     const activePreset = presets.find(p => p.id === settings.novelai?.activePresetId) || presets[0];
 
+    const chinesePrompt = [identityPrompt, description].filter(Boolean).join("\n");
+    const translatedPrompt = await translatePromptForNovelAi(
+      chinesePrompt,
+      params.characterId,
+      params.appId,
+      params.signal,
+    );
+    const promptBody = translatedPrompt ?? chinesePrompt;
     const positiveParts: string[] = [];
     if (activePreset.positivePrompt?.trim()) positiveParts.push(activePreset.positivePrompt.trim());
-    if (identityPrompt) positiveParts.push(identityPrompt);
-    if (description) positiveParts.push(description);
+    if (promptBody) positiveParts.push(promptBody);
     const fullPrompt = positiveParts.join(", ");
 
     const novelAiRequestMode = settings.novelai?.requestMode || settings.requestMode;
