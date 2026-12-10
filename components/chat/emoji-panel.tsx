@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { loadStickerPacksForCharacters, resolvePackStickerMap, type StickerPack } from "@/lib/custom-sticker-storage";
+import { loadStickerPacks, resolvePackStickerMap, type StickerPack } from "@/lib/custom-sticker-storage";
 import { BUILTIN_SCREEN_EFFECTS, loadBuiltinScreenEffectSettings } from "@/lib/chat-screen-effects";
 
 // ── Emoji categories ─────────────────────────────
@@ -131,25 +131,18 @@ export function EmojiPanel({ onSelect, onEffectSend }: EmojiPanelProps) {
 
 interface StickerPanelProps {
     onSend: (name: string, stickerUrl?: string) => void;
-    characterId?: string;
-    characterIds?: string[];
 }
 
-export function StickerPanel({ onSend, characterId, characterIds }: StickerPanelProps) {
+export function StickerPanel({ onSend }: StickerPanelProps) {
     const [stickerPacks, setStickerPacks] = useState<StickerPack[]>([]);
     const [activePackId, setActivePackId] = useState<string | null>(null);
     const [packUrlMap, setPackUrlMap] = useState<Record<string, string>>({});
 
+    // 用户自己发贴纸：始终展示全部贴纸包，不受角色绑定限制。
+    // 角色能用哪些包由各自的绑定决定，与此面板无关。
     useEffect(() => {
-        const ids = characterIds && characterIds.length > 0 ? characterIds : characterId ? [characterId] : [];
-        if (ids.length === 0) {
-            setStickerPacks([]);
-            setActivePackId(null);
-            setPackUrlMap({});
-            return;
-        }
         let cancelled = false;
-        const packs = loadStickerPacksForCharacters(ids).filter(pack => pack.stickers.length > 0);
+        const packs = loadStickerPacks().filter(pack => pack.stickers.length > 0);
         setStickerPacks(packs);
         setActivePackId(prev => (prev && packs.some(pack => pack.id === prev) ? prev : packs[0]?.id ?? null));
         Promise.all(packs.map(async pack => [pack.id, await resolvePackStickerMap(pack)] as const)).then(entries => {
@@ -163,7 +156,7 @@ export function StickerPanel({ onSend, characterId, characterIds }: StickerPanel
             setPackUrlMap(next);
         });
         return () => { cancelled = true; };
-    }, [characterId, characterIds]);
+    }, []);
 
     const activePack = stickerPacks.find(pack => pack.id === activePackId) ?? stickerPacks[0] ?? null;
 

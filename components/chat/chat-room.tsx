@@ -679,7 +679,6 @@ function normalizeCustomPanelHeight(value: unknown): string | undefined {
 const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     characterName: string;
     characterId: string;
-    stickerCharacterIds?: string[];
     isGroup: boolean;
     isSpectator: boolean;
     muteUntilMs: number;
@@ -710,7 +709,6 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
 }>(function ChatTextInputBar({
     characterName,
     characterId,
-    stickerCharacterIds,
     isGroup,
     isSpectator,
     muteUntilMs,
@@ -808,10 +806,6 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
     };
 
     const panelOpen = showEmojiPanel || showStickerPanel || showPlusMenu;
-    const suggestCharacterIds = useMemo(
-        () => (isGroup ? (stickerCharacterIds || []) : characterId ? [characterId] : []),
-        [isGroup, stickerCharacterIds, characterId],
-    );
     const suggestEnabled = !inputLocked && !panelOpen && !suggestClosed && inputText.trim().length > 0;
     const plusMenuItems = [
         // 原来单独占一排的「表情 / 贴纸 / 语音条 / 线下模式」收进「＋」，
@@ -940,7 +934,6 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             {suggestEnabled && (
                 <StickerSearchSuggest
                     query={inputText}
-                    characterIds={suggestCharacterIds}
                     onSend={(name, url) => {
                         onSendSticker(name, url);
                         setInputText("");
@@ -1087,8 +1080,6 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             {showStickerPanel && (
                 <StickerPanel
                     onSend={onSendSticker}
-                    characterId={characterId}
-                    characterIds={stickerCharacterIds}
                 />
             )}
         </div>
@@ -7074,7 +7065,6 @@ export function ChatRoom({ session, onBack, onDeleted, isActive = true }: ChatRo
                 ref={chatTextInputRef}
                 characterName={character?.name || "对方"}
                 characterId={resolveSessionCharacterId(session) || ""}
-	                stickerCharacterIds={session.isGroup ? session.participantIds : undefined}
 	                isGroup={!!session.isGroup}
 	                isSpectator={!!session.isGroup && !!session.isSpectator}
 	                muteUntilMs={session.isGroup && session.groupMutes?.[GROUP_SELF_KEY] ? new Date(session.groupMutes[GROUP_SELF_KEY]).getTime() : 0}

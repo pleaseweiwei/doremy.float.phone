@@ -2,11 +2,12 @@
 
 // 表情包搜索联想：输入时按名称模糊匹配本地表情包，横向列表浮在输入框正上方，
 // 点击直接发送（复用 onSendSticker 的 sticker 消息通道），发送后由父组件清空输入。
-// 数据源 = 内置表情包（sticker-data，emoji 兜底）+ 当前会话角色绑定的自定义贴纸包（IndexedDB 解析出 url）。
+// 数据源 = 内置表情包（sticker-data，emoji 兜底）+ 全部自定义贴纸包（IndexedDB 解析出 url）。
+// 用户发贴纸不受角色绑定限制，始终可以搜到所有贴纸包。
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { STICKER_PACKS } from "@/lib/sticker-data";
-import { loadStickerPacksForCharacters, resolvePackStickerMap } from "@/lib/custom-sticker-storage";
+import { loadStickerPacks, resolvePackStickerMap } from "@/lib/custom-sticker-storage";
 
 export type StickerSearchItem = {
   key: string;
@@ -20,8 +21,6 @@ export type StickerSearchItem = {
 type StickerSearchSuggestProps = {
   /** 当前输入框的原始文本 */
   query: string;
-  /** 会话相关的角色 id（单聊=[contactId]，群聊=participantIds） */
-  characterIds: string[];
   /** 发送：与 ChatTextInputBar 的 onSendSticker 一致（name, url?） */
   onSend: (name: string, url?: string) => void;
   /** 关闭联想（发送后 / ESC / 失焦由父组件控制，这里只负责发送后收起） */
@@ -31,7 +30,7 @@ type StickerSearchSuggestProps = {
 const DEBOUNCE_MS = 300;
 const MAX_RESULTS = 12;
 
-export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: StickerSearchSuggestProps) {
+export function StickerSearchSuggest({ query, onSend, onClose }: StickerSearchSuggestProps) {
   // ── 防抖：输入停止 300ms 后再匹配 ──
   const [debouncedQuery, setDebouncedQuery] = useState("");
   useEffect(() => {
@@ -39,14 +38,14 @@ export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: S
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  // ── 加载自定义贴纸（按会话角色绑定的包），解析出 name → url ──
+  // ── 加载全部自定义贴纸，解析出 name → url ──
   const [customItems, setCustomItems] = useState<StickerSearchItem[]>([]);
   const loadSeqRef = useRef(0);
   useEffect(() => {
     const seq = ++loadSeqRef.current;
     let cancelled = false;
     (async () => {
-      const packs = loadStickerPacksForCharacters(characterIds).filter((pack) => pack.stickers.length > 0);
+      const packs = loadStickerPacks().filter((pack) => pack.stickers.length > 0);
       const urlByName: Record<string, string> = {};
       for (const pack of packs) {
         const map = await resolvePackStickerMap(pack);
@@ -68,7 +67,7 @@ export function StickerSearchSuggest({ query, characterIds, onSend, onClose }: S
       // 只清理最后一次加载，避免竞态时旧结果覆盖新结果
       if (loadSeqRef.current === seq) setCustomItems([]);
     };
-  }, [characterIds]);
+  }, []);
 
   // ── 内置表情包（emoji 兜底） ──
   const builtinItems = useMemo<StickerSearchItem[]>(
