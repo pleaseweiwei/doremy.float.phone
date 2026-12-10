@@ -48,6 +48,30 @@ const resolutionValues = new Set<string>(NOVELAI_RESOLUTION_OPTIONS.map(option =
 const samplerValues = new Set<string>(NOVELAI_SAMPLER_OPTIONS.map(option => option.value));
 const noiseScheduleValues = new Set<string>(NOVELAI_NOISE_SCHEDULE_OPTIONS.map(option => option.value));
 
+export const NOVELAI_OFFICIAL_BASE_URL = "https://image.novelai.net";
+
+/** 允许用户把 NAI 官方接口换成自建/中转的 NAI 兼容地址；非法值回落到官方地址。 */
+export function normalizeNovelAiBaseUrl(value: unknown): string {
+  const raw = typeof value === "string" ? value.trim().replace(/\/+$/, "") : "";
+  if (!raw) return NOVELAI_OFFICIAL_BASE_URL;
+  if (!/^https?:\/\//i.test(raw)) return NOVELAI_OFFICIAL_BASE_URL;
+  // 用户可能直接粘贴 OpenAI 兼容地址（.../v1），NAI 原生路由不在 /v1 下，顺手去掉。
+  return raw.replace(/\/v1$/i, "");
+}
+
+export function buildNovelAiGenerateUrl(baseUrl?: string): string {
+  const base = normalizeNovelAiBaseUrl(baseUrl);
+  if (/\/ai\/generate-image$/i.test(base)) return base;
+  if (/\/ai$/i.test(base)) return `${base}/generate-image`;
+  return `${base}/ai/generate-image`;
+}
+
+export function buildNovelAiUserDataUrl(baseUrl?: string): string {
+  const base = normalizeNovelAiBaseUrl(baseUrl);
+  if (/\/user\/data$/i.test(base)) return base;
+  return `${base}/user/data`;
+}
+
 export function isValidNovelAiModel(value: string): boolean {
   return value.length <= 128 && /^[a-z0-9][a-z0-9._:-]*$/i.test(value);
 }

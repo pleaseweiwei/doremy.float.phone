@@ -8,6 +8,8 @@ import { storeMediaBlob } from "./media-cache-storage";
 import { throwIfAborted } from "./abort-utils";
 import {
   NOVELAI_COMMON_MODELS,
+  buildNovelAiGenerateUrl,
+  buildNovelAiUserDataUrl,
   getNovelAiResolution,
   normalizeNovelAiModel,
   normalizeNovelAiNoiseSchedule,
@@ -204,6 +206,17 @@ function buildImageUrl(baseUrl: string, mode: "generations" | "edits"): string {
   }
   if (/\/images$/i.test(trimmed)) return `${trimmed}/${mode}`;
   return `${normalizeBaseUrl(trimmed)}/images/${mode}`;
+}
+
+function buildGenerationJsonBody(settings: ImageGenerationSettings, prompt: string): string {
+  return JSON.stringify({
+    model: settings.model,
+    prompt,
+    // 外接中转不一定认这个字段：只有用户填了才带，留空就完全不出现在请求里。
+    ...(settings.negativePrompt?.trim() ? { negative_prompt: settings.negativePrompt.trim() } : {}),
+    ...(settings.size && settings.size !== "auto" ? { size: settings.size } : {}),
+    ...(settings.quality && settings.quality !== "auto" ? { quality: settings.quality } : {}),
+  });
 }
 
 function buildModelsUrl(baseUrl: string): string {
@@ -424,14 +437,7 @@ async function generateImageDirect(params: {
     body = form;
   } else {
     headers["Content-Type"] = "application/json";
-    body = JSON.stringify({
-      model: settings.model,
-      prompt,
-      // 外接中转不一定认这个字段：只有用户填了才带，留空就完全不出现在请求里。
-      ...(settings.negativePrompt?.trim() ? { negative_prompt: settings.negativePrompt.trim() } : {}),
-      ...(settings.size && settings.size !== "auto" ? { size: settings.size } : {}),
-      ...(settings.quality && settings.quality !== "auto" ? { quality: settings.quality } : {}),
-    });
+    body = buildGenerationJsonBody(settings, prompt);
   }
 
   // 总超时 360s,外部 signal 联动;防止上游悬挂导致界面永久转圈。
@@ -441,7 +447,23 @@ async function generateImageDirect(params: {
   if (signal) signal.addEventListener("abort", onOuterAbort, { once: true });
   const totalTimer = setTimeout(() => controller.abort(), 360_000);
   try {
-    return await parseImageGenerationResponse(await fetch(url, { method: "POST", headers, body, signal: controller.signal }), signal);
+    let res = await fetch(url, { method: "POST", headers, body, signal: controller.signal });
+    // 部分中转（如 NovelAI 转 OpenAI 兼容）只实现了 /images/generations，没有 /images/edits。
+    // 有参考图但上游明确返回路由不存在时，降级为纯文生图重试，避免整次生图直接失败。
+    if (hasReference && (res.status === 404 || res.status === 405)) {
+      await res.body?.cancel().catch(() => {});
+      res = await fetch(buildImageUrl(proxyBaseUrl || settings.baseUrl, "generations"), {
+        method: "POST",
+        headers: {
+          ...(proxyBaseUrl ? { "x-upstream-base-url": normalizeBaseUrl(settings.baseUrl) } : {}),
+          Authorization: `Bearer ${settings.apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: buildGenerationJsonBody(settings, prompt),
+        signal: controller.signal,
+      });
+    }
+    return await parseImageGenerationResponse(res, signal);
   } catch (error) {
     if (controller.signal.aborted && !signal?.aborted) {
       throw new Error(proxyBaseUrl ? "生图代理超时（360 秒未返回）" : "生图请求超时（360 秒未返回）");
@@ -590,16 +612,17 @@ async function generateImageViaServer(params: {
 
 async function generateNovelAiDirect(params: {
   apiKey: string;
+  baseUrl?: string;
   preset: NovelAiPreset;
   prompt: string;
   signal?: AbortSignal;
 }): Promise<ImageGenerationApiResponse> {
-  const { apiKey, preset, prompt, signal } = params;
+  const { apiKey, baseUrl, preset, prompt, signal } = params;
   throwIfAborted(signal);
 
   const { width, height } = getNovelAiResolution(preset.resolution);
 
-  const url = "https://image.novelai.net/ai/generate-image";
+  const url = buildNovelAiGenerateUrl(baseUrl);
   const headers: Record<string, string> = {
     Authorization: `Bearer ${apiKey}`,
     "Content-Type": "application/json",
@@ -678,11 +701,12 @@ async function generateNovelAiDirect(params: {
 
 async function generateNovelAiViaServer(params: {
   apiKey: string;
+  baseUrl?: string;
   preset: NovelAiPreset;
   prompt: string;
   signal?: AbortSignal;
 }): Promise<ImageGenerationApiResponse> {
-  const { apiKey, preset, prompt, signal } = params;
+  const { apiKey, baseUrl, preset, prompt, signal } = params;
   throwIfAborted(signal);
 
   const controller = new AbortController();
@@ -699,6 +723,7 @@ async function generateNovelAiViaServer(params: {
       body: JSON.stringify({
         provider: "novelai",
         apiKey,
+        baseUrl,
         model: normalizeNovelAiModel(preset.model),
         prompt,
         size: resolution.value,
@@ -769,14 +794,14 @@ async function generateNovelAiViaServer(params: {
   }
 }
 
-export async function fetchNovelAiModels(apiKey: string): Promise<string[]> {
+export async function fetchNovelAiModels(apiKey: string, baseUrl?: string): Promise<string[]> {
   const token = apiKey.trim();
   if (!token) throw new Error("请先填写 NovelAI API Token。");
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 15_000);
   try {
-    const res = await fetch("https://image.novelai.net/user/data", {
+    const res = await fetch(buildNovelAiUserDataUrl(baseUrl), {
       method: "GET",
       headers: { Authorization: `Bearer ${token}` },
       signal: controller.signal,
@@ -906,9 +931,10 @@ async function generateImageFromConfiguredApiInternal(params: {
     const fullPrompt = positiveParts.join(", ");
 
     const novelAiRequestMode = settings.novelai?.requestMode || settings.requestMode;
+    const novelAiBaseUrl = settings.novelai?.baseUrl?.trim() || undefined;
     const data = novelAiRequestMode === "direct"
-      ? await generateNovelAiDirect({ apiKey: naiApiKey, preset: activePreset, prompt: fullPrompt, signal: params.signal })
-      : await generateNovelAiViaServer({ apiKey: naiApiKey, preset: activePreset, prompt: fullPrompt, signal: params.signal });
+      ? await generateNovelAiDirect({ apiKey: naiApiKey, baseUrl: novelAiBaseUrl, preset: activePreset, prompt: fullPrompt, signal: params.signal })
+      : await generateNovelAiViaServer({ apiKey: naiApiKey, baseUrl: novelAiBaseUrl, preset: activePreset, prompt: fullPrompt, signal: params.signal });
 
     throwIfAborted(params.signal);
     const mimeType = data.mimeType || "image/png";

@@ -3,6 +3,7 @@ import { ProxyAgent, type Dispatcher } from "undici";
 import JSZip from "jszip";
 import {
   NOVELAI_DEFAULT_MODEL,
+  buildNovelAiGenerateUrl,
   getNovelAiResolution,
   isNovelAiNoiseSchedule,
   isNovelAiResolution,
@@ -62,6 +63,16 @@ function buildImageUrl(baseUrl: string, mode: "generations" | "edits"): string {
   }
   if (/\/images$/i.test(trimmed)) return `${trimmed}/${mode}`;
   return `${normalizeBaseUrl(trimmed)}/images/${mode}`;
+}
+
+function buildGenerationJsonBody(input: ImageGenerationRequest, model: string, prompt: string): string {
+  return JSON.stringify({
+    model,
+    prompt,
+    ...(input.negativePrompt?.trim() ? { negative_prompt: input.negativePrompt.trim() } : {}),
+    ...(input.size && input.size !== "auto" ? { size: input.size } : {}),
+    ...(input.quality && input.quality !== "auto" ? { quality: input.quality } : {}),
+  });
 }
 
 function dataUrlToBlob(dataUrl: string): { blob: Blob; mimeType: string } | null {
@@ -146,6 +157,9 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
     if (input.apiKey !== undefined && typeof input.apiKey !== "string") {
       return { status: 400, body: { error: "NovelAI API Token 格式无效" } };
     }
+    if (input.baseUrl !== undefined && typeof input.baseUrl !== "string") {
+      return { status: 400, body: { error: "NovelAI 接口地址格式无效" } };
+    }
     if (input.model !== undefined && typeof input.model !== "string") {
       return { status: 400, body: { error: "NovelAI 模型名格式无效" } };
     }
@@ -209,7 +223,7 @@ async function runNovelAiGeneration(input: ImageGenerationRequest): Promise<{ st
 
     const { width, height } = getNovelAiResolution(input.size);
 
-    const url = "https://image.novelai.net/ai/generate-image";
+    const url = buildNovelAiGenerateUrl(input.baseUrl);
     const headers: Record<string, string> = {
       Authorization: `Bearer ${apiKey}`,
       "Content-Type": "application/json",
@@ -341,13 +355,7 @@ async function runImageGeneration(input: ImageGenerationRequest): Promise<{ stat
       body = form;
     } else {
       headers["Content-Type"] = "application/json";
-      body = JSON.stringify({
-        model,
-        prompt,
-        ...(input.negativePrompt?.trim() ? { negative_prompt: input.negativePrompt.trim() } : {}),
-        ...(input.size && input.size !== "auto" ? { size: input.size } : {}),
-        ...(input.quality && input.quality !== "auto" ? { quality: input.quality } : {}),
-      });
+      body = buildGenerationJsonBody(input, model, prompt);
     }
 
     const controller = new AbortController();
@@ -355,6 +363,20 @@ async function runImageGeneration(input: ImageGenerationRequest): Promise<{ stat
     let res: Response;
     try {
       res = await externalFetch(url, { method: "POST", headers, body, signal: controller.signal });
+      // 部分中转（如 NovelAI 转 OpenAI 兼容）只实现了 /images/generations，没有 /images/edits。
+      // 有参考图但上游明确返回路由不存在时，降级为纯文生图重试，避免整次生图直接失败。
+      if (hasReference && (res.status === 404 || res.status === 405)) {
+        await res.body?.cancel().catch(() => {});
+        res = await externalFetch(buildImageUrl(baseUrl, "generations"), {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            "Content-Type": "application/json",
+          },
+          body: buildGenerationJsonBody(input, model, prompt),
+          signal: controller.signal,
+        });
+      }
     } finally {
       clearTimeout(timeout);
     }

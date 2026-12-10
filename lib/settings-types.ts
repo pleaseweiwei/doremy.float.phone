@@ -245,6 +245,8 @@ export type NovelAiPreset = {
 
 export type NovelAiSettings = {
     apiKey: string;
+    /** 可选：自定义 NAI 兼容中转地址（如 https://nai.example.com）。留空使用官方 image.novelai.net。 */
+    baseUrl?: string;
     requestMode?: ImageGenerationRequestMode;
     activePresetId: string;
     presets: NovelAiPreset[];
