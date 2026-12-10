@@ -799,7 +799,9 @@ const ChatTextInputBar = memo(forwardRef<ChatTextInputHandle, {
             return;
         }
         if (inputLocked || !trimmed) return;
-        if (!onSendText(trimmed, { autoReply: isGenerating })) return;
+        // 发送后立即触发本轮回复：消息先落库再触发，避免回复落到上一条消息上。
+        // 新的发送会顶替正在生成的上一轮，旧回复不会晚到。
+        if (!onSendText(trimmed, { autoReply: true })) return;
         setInputText("");
         resetTextareaHeight();
         onClosePanels();
@@ -1158,7 +1160,7 @@ const OfflineTextInputBar = memo(forwardRef<OfflineTextInputHandle, {
             return;
         }
         if (!trimmed && !isSpectator) return;
-        if (!onSendText(trimmed)) return;
+        if (!onSendText(trimmed, { autoReply: true })) return;
         inputTextRef.current = "";
         setInputText("");
         resetTextareaHeight();
