@@ -296,13 +296,16 @@ export function ChatMessageList({ onCloseApp, onOpenHistorySearch, activeSession
                                 && (!keyword || (mascotSettings.nickname || "AI助手").toLowerCase().includes(keyword));
                             const regularItems = [...sessions]
                             .filter(s => {
-                                if (!(s.isGroup || contactIds.has(s.contactId))) return false;
+                                // 老会话或部分入口创建的会话 contactId 可能是 contact_xxx，
+                                // 不是角色 ID；用规范化后的 characterId 兜底，避免会话在消息列表里消失。
+                                const sessionCharacterId = s.characterId || s.contactId;
+                                if (!(s.isGroup || contactIds.has(sessionCharacterId) || contactIds.has(s.contactId))) return false;
                                 if (!hasSessionListContent(s.id)) return false;
                                 if (listTab === "private" && s.isGroup) return false;
                                 if (listTab === "group" && !s.isGroup) return false;
                                 if (!keyword) return true;
                                 if (s.isGroup) return (s.groupName || "群聊").toLowerCase().includes(keyword);
-                                const name = s.alias || allChars.find(c => c.id === s.contactId)?.name || "";
+                                const name = s.alias || allChars.find(c => c.id === sessionCharacterId)?.name || "";
                                 return name.toLowerCase().includes(keyword);
                             })
                             .sort((a, b) => {
@@ -779,7 +782,7 @@ function ContactPicker({ onClose, onSelect }: { onClose: () => void; onSelect: (
 
 function SessionItem({ session, onSelect, isPinned }: { session: ChatSession, onSelect: () => void, isPinned?: boolean }) {
     const chars = loadCharacters();
-    const character = chars.find(c => c.id === session.contactId);
+    const character = chars.find(c => c.id === (session.characterId || session.contactId));
     const lastVisibleMessage = getLastVisibleSessionMessage(session.id);
     const lastOfflineTurn = getLastChatOfflineTurn(session.id);
     // 线下记录比线上消息新时（含只在线下聊过的会话），列表展示线下摘要
