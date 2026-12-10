@@ -275,6 +275,11 @@ export function VoiceSettings() {
     const [fetchedVoices, setFetchedVoices] = useState<Record<string, VoiceOption[]>>({});
     const [fetchError, setFetchError] = useState<Record<string, string>>({});
 
+    // OpenAI 兼容接口的模型列表拉取（复用生图侧的 /models 转发，避免浏览器跨域）
+    const [isFetchingModels, setIsFetchingModels] = useState<Record<string, boolean>>({});
+    const [fetchedModels, setFetchedModels] = useState<Record<string, string[]>>({});
+    const [modelFetchError, setModelFetchError] = useState<Record<string, string>>({});
+
     // Load from localStorage on mount
     useEffect(() => {
         const stored = loadVoiceConfigs();
@@ -292,6 +297,37 @@ export function VoiceSettings() {
     const persist = useCallback((newConfigs: VoiceApiConfig[]) => {
         setConfigs(newConfigs);
         saveVoiceConfigs(newConfigs);
+    }, []);
+
+    const fetchProviderModels = useCallback(async (config: VoiceApiConfig) => {
+        const baseUrl = (config.baseUrl || "").trim();
+        if (!config.apiKey.trim() || !baseUrl) {
+            setModelFetchError(prev => ({ ...prev, [config.id]: "请先填写 API Key 和接口地址。" }));
+            return;
+        }
+        setIsFetchingModels(prev => ({ ...prev, [config.id]: true }));
+        setModelFetchError(prev => ({ ...prev, [config.id]: "" }));
+        try {
+            const res = await fetch("/api/image-generation/models", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ apiKey: config.apiKey.trim(), baseUrl }),
+            });
+            const data = await res.json().catch(() => ({})) as { models?: string[]; error?: string };
+            if (!res.ok || data.error) throw new Error(data.error || `模型列表请求失败 ${res.status}`);
+            const models = Array.isArray(data.models) ? data.models : [];
+            setFetchedModels(prev => ({ ...prev, [config.id]: models }));
+            if (models.length === 0) {
+                setModelFetchError(prev => ({ ...prev, [config.id]: "接口没有返回模型，请手动填写。" }));
+            }
+        } catch (err) {
+            setModelFetchError(prev => ({
+                ...prev,
+                [config.id]: err instanceof Error ? err.message : String(err),
+            }));
+        } finally {
+            setIsFetchingModels(prev => ({ ...prev, [config.id]: false }));
+        }
     }, []);
 
     const addConfig = useCallback(() => {
@@ -732,7 +768,19 @@ export function VoiceSettings() {
                                                     />
                                                 </div>
                                                 <div className="flex flex-col gap-1">
-                                                    <label className="menu-desc ml-1">语音模型 (TTS Model)</label>
+                                                    <div className="flex items-center justify-between gap-2">
+                                                        <label className="menu-desc ml-1">语音模型 (TTS Model)</label>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => fetchProviderModels(config)}
+                                                            disabled={Boolean(isFetchingModels[config.id])}
+                                                            className="inline-flex items-center gap-1 rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-xs text-stone-600 disabled:opacity-50"
+                                                            title="从接口拉取可用模型"
+                                                        >
+                                                            <RefreshCw size={13} className={isFetchingModels[config.id] ? "animate-spin" : ""} />
+                                                            {isFetchingModels[config.id] ? "拉取中..." : "拉取模型"}
+                                                        </button>
+                                                    </div>
                                                     {manualModelIds[config.id] ? (
                                                         <div className="flex gap-2">
                                                             <Input
@@ -754,7 +802,7 @@ export function VoiceSettings() {
                                                         </div>
                                                     ) : (
                                                         <select
-                                                            value={config.model === "tts-1" || config.model === "tts-1-hd" ? config.model : "__manual__"}
+                                                            value={config.model || ""}
                                                             onChange={(e) => {
                                                                 if (e.target.value === "__manual__") {
                                                                     setManualModelIds(prev => ({ ...prev, [config.id]: true }));
@@ -764,10 +812,20 @@ export function VoiceSettings() {
                                                             }}
                                                             className="ui-select"
                                                         >
-                                                            <option value="tts-1">tts-1</option>
-                                                            <option value="tts-1-hd">tts-1-hd</option>
+                                                            {!config.model && <option value="">请选择模型</option>}
+                                                            {Array.from(new Set([
+                                                                ...(fetchedModels[config.id] || []),
+                                                                config.model,
+                                                                "tts-1",
+                                                                "tts-1-hd",
+                                                            ].filter((item): item is string => Boolean(item)))).map(model => (
+                                                                <option key={model} value={model}>{model}</option>
+                                                            ))}
                                                             <option value="__manual__">手动输入...</option>
                                                         </select>
+                                                    )}
+                                                    {modelFetchError[config.id] && (
+                                                        <span className="menu-desc ml-1 text-rose-600">{modelFetchError[config.id]}</span>
                                                     )}
                                                 </div>
                                                 <div className="flex flex-col gap-1">
